@@ -80,11 +80,240 @@
   animation: modalEnter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes cartoonBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes cartoonFloatSide {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-1.5deg);
+  }
+  50% {
+    transform: translate3d(5px, -8px, 0) rotate(2deg);
+  }
+}
+
+@keyframes cartoonMouthTalk {
+  0%, 100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1.25);
+  }
+}
+
+.cartoon-bob {
+  animation: cartoonBob 2.2s ease-in-out infinite;
+}
+
+.cartoon-float {
+  animation: cartoonFloatSide 2.8s ease-in-out infinite;
+}
+
+.cartoon-talk {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: cartoonMouthTalk 0.28s ease-in-out infinite;
+}
+
+.cartoon-paused {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-section-enter,
-  .animate-modal-enter {
+  .animate-modal-enter,
+  .cartoon-bob,
+  .cartoon-float,
+  .cartoon-talk {
     animation: none !important;
     transform: none !important;
   }
 }
+
+/* ============================================================================
+   DAY MODE ("Modo Día") THEME LAYER
+   Night Mode (dark) remains default; html[data-theme="light"] adapts all
+   dark-slate surfaces, typography, borders, and charts while preserving
+   cinema video stages (.theme-keep-dark) and solid colored action buttons.
+   ============================================================================ */
+html[data-theme='light'],
+html[data-theme='light'] body {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+html[data-theme='light'] ::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.8);
+}
+
+html[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+html[data-theme='light'] main [class*='bg-slate-950']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-slate-950']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  background-color: #f8fafc !important;
+}
+
+html[data-theme='light'] main [class*='bg-slate-900']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-slate-900']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  background-color: #ffffff !important;
+}
+
+html[data-theme='light'] main [class*='bg-slate-800']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-slate-800']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  background-color: #f1f5f9 !important;
+}
+
+html[data-theme='light'] main [class*='bg-sky-950']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='bg-sky-900']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='bg-indigo-950']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='bg-indigo-900']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='bg-amber-950']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-sky-950']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-sky-900']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-indigo-950']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  background-color: #e0f2fe !important;
+}
+
+html[data-theme='light'] main [class*='bg-red-950']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='bg-red-950']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  background-color: #fee2e2 !important;
+}
+
+/* Override dark gradient headers inside main & modals cleanly */
+html[data-theme='light'] main [class*='via-slate-900']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='to-slate-900']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='from-slate-9']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='to-indigo-950']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  background-image: linear-gradient(to right, #f8fafc, #ffffff) !important;
+}
+
+/* Borders */
+html[data-theme='light'] main [class*='border-slate-8']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='border-slate-7']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='border-slate-6']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='border-slate-8']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='border-slate-7']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='border-slate-6']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  border-color: #cbd5e1 !important;
+}
+
+/* High-contrast neutral & accent text in Day Mode */
+html[data-theme='light'] main [class*='text-slate-100']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-slate-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-slate-100']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-slate-200']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #0f172a !important;
+}
+
+html[data-theme='light'] main [class*='text-slate-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-slate-300']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #334155 !important;
+}
+
+html[data-theme='light'] main [class*='text-slate-400']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-slate-400']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #475569 !important;
+}
+
+html[data-theme='light'] main [class*='text-amber-100']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-amber-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-amber-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-amber-400']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-amber-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-amber-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-amber-400']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #b45309 !important;
+}
+
+html[data-theme='light'] main [class*='text-sky-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-sky-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-sky-400']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-cyan-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-cyan-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-sky-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-sky-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-sky-400']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #0369a1 !important;
+}
+
+html[data-theme='light'] main [class*='text-indigo-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-indigo-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-indigo-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-indigo-300']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #4338ca !important;
+}
+
+html[data-theme='light'] main [class*='text-emerald-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-emerald-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-emerald-200']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-emerald-300']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #047857 !important;
+}
+
+html[data-theme='light'] main [class*='text-red-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] main [class*='text-red-400']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-red-300']:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) [class*='text-red-400']:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #b91c1c !important;
+}
+
+/* Invert text-white on light-converted neutral cards/tabs, while keeping white text ONLY on exact solid colored buttons */
+html[data-theme='light'] main .text-white:not(.theme-keep-dark):not(.theme-keep-dark *),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) .text-white:not(.theme-keep-dark):not(.theme-keep-dark *) {
+  color: #0f172a !important;
+}
+
+html[data-theme='light'] [class~='bg-sky-600'],
+html[data-theme='light'] [class~='bg-sky-700'],
+html[data-theme='light'] [class~='bg-indigo-600'],
+html[data-theme='light'] [class~='bg-indigo-700'],
+html[data-theme='light'] [class~='bg-emerald-600'],
+html[data-theme='light'] [class~='bg-emerald-700'],
+html[data-theme='light'] [class~='bg-red-600'],
+html[data-theme='light'] [class~='bg-purple-600'],
+html[data-theme='light'] [class~='bg-blue-600'],
+html[data-theme='light'] [class~='from-sky-500'],
+html[data-theme='light'] [class~='from-sky-600'],
+html[data-theme='light'] [class~='from-indigo-500'],
+html[data-theme='light'] [class~='from-indigo-600'],
+html[data-theme='light'] [class~='from-emerald-500'],
+html[data-theme='light'] [class~='from-red-500'],
+html[data-theme='light'] [class*='hover:bg-red-600']:hover,
+html[data-theme='light'] [class~='bg-sky-600'] *,
+html[data-theme='light'] [class~='bg-sky-700'] *,
+html[data-theme='light'] [class~='bg-indigo-600'] *,
+html[data-theme='light'] [class~='bg-indigo-700'] *,
+html[data-theme='light'] [class~='bg-emerald-600'] *,
+html[data-theme='light'] [class~='bg-emerald-700'] *,
+html[data-theme='light'] [class~='bg-red-600'] *,
+html[data-theme='light'] [class~='bg-purple-600'] *,
+html[data-theme='light'] [class~='bg-blue-600'] *,
+html[data-theme='light'] [class~='from-sky-500'] *,
+html[data-theme='light'] [class~='from-sky-600'] *,
+html[data-theme='light'] [class~='from-indigo-500'] *,
+html[data-theme='light'] [class~='from-indigo-600'] *,
+html[data-theme='light'] [class*='hover:bg-red-600']:hover * {
+  color: #ffffff !important;
+}
+
+html[data-theme='light'] main input:not([type='range']),
+html[data-theme='light'] main textarea,
+html[data-theme='light'] main select,
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) input:not([type='range']),
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) textarea,
+html[data-theme='light'] [role='dialog']:not(.theme-keep-dark) select {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+
 

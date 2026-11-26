@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { LanguageCode, LearningLevel, Lesson, UserProfile, Exercise, SpeechEvaluationResult } from '../types';
 import { LANGUAGES_CATALOG, LESSONS_DATABASE } from '../data/languages';
 import {
@@ -6,14 +7,18 @@ import {
   validateSentenceOrder,
   evaluateDailyNodeStatus,
   getPathProgressSummary,
+  getLevelCarouselTargetIndex,
+  getLanguageCategoryTargetIndex,
+  getLanguageSlideIndexByCode,
 } from '../utils/pedagogyLogic';
+import { clampCarouselIndex, stepCarouselIndex } from '../utils/mythsLogic';
 import { speakText, playChime } from '../utils/audioSpeech';
 import {
   SpeechRecognitionSession,
   startBrowserSpeechRecognition,
 } from '../utils/speechRecognition';
 import { SpeechVocabularyPractice } from './SpeechVocabularyPractice';
-import { GoogleAdSenseBanner } from './GoogleAdSenseBanner';
+import { GoogleAdMobBanner } from './GoogleAdMobBanner';
 import { AiLanguageChatBubble } from './AiLanguageChatBubble';
 import { normalizePracticeLanguage } from '../utils/aiPracticeLogic';
 import confetti from 'canvas-confetti';
@@ -38,6 +43,9 @@ import {
   Play,
   Crown,
   MessageCircle,
+  X,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 interface LanguageLearningProps {
@@ -79,15 +87,6 @@ const LEVEL_OPTIONS: {
     summary: 'Dominas estructuras previas. Avanzas directo al Día 5 de oratoria y sabiduría.',
     badge: 'Día 5',
   },
-];
-
-// Duolingo-style alternating horizontal offsets along the winding path
-const PATH_NODE_OFFSETS = [
-  'translate-x-0',
-  'translate-x-8 sm:translate-x-12',
-  'translate-x-0',
-  '-translate-x-8 sm:-translate-x-12',
-  'translate-x-0',
 ];
 
 export const LanguageLearning: React.FC<LanguageLearningProps> = ({
@@ -144,6 +143,59 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
     chosenLevel
   );
 
+  const langTrackRef = useRef<HTMLDivElement | null>(null);
+  const levelPickerTrackRef = useRef<HTMLDivElement | null>(null);
+  const dailyTrackRef = useRef<HTMLDivElement | null>(null);
+  const [langSlideIdx, setLangSlideIdx] = useState<number>(() =>
+    getLanguageSlideIndexByCode(LANGUAGES_CATALOG, user.currentLanguage || 'kichwa')
+  );
+  const [levelPickerSlideIdx, setLevelPickerSlideIdx] = useState<number>(0);
+  const [dailySlideIdx, setDailySlideIdx] = useState<number>(0);
+
+  const scrollCarouselTo = (
+    trackRef: React.RefObject<HTMLDivElement | null>,
+    targetIdx: number,
+    setIdx: React.Dispatch<React.SetStateAction<number>>,
+    totalItems: number,
+    silent: boolean = false
+  ) => {
+    if (totalItems <= 0) return;
+    const clamped = clampCarouselIndex(targetIdx, totalItems);
+    setIdx(clamped);
+    const track = trackRef.current;
+    if (!track) return;
+    const targetCard = track.children[clamped] as HTMLElement | undefined;
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+    }
+    if (!silent) {
+      playChime('click');
+    }
+  };
+
+  useEffect(() => {
+    const initialIdx = chosenLevel
+      ? Math.max(0, LEVEL_OPTIONS.findIndex(opt => opt.id === chosenLevel))
+      : 0;
+    setLevelPickerSlideIdx(initialIdx);
+    const recommendedIdx = Math.max(
+      0,
+      lessonsForLang.findIndex(l => l.dayNumber === progressSummary.nextRecommendedDay)
+    );
+    setDailySlideIdx(recommendedIdx);
+
+    const timer = setTimeout(() => {
+      if (dailyTrackRef.current && dailyTrackRef.current.children[recommendedIdx]) {
+        (dailyTrackRef.current.children[recommendedIdx] as HTMLElement).scrollIntoView({
+          behavior: 'auto',
+          inline: 'start',
+          block: 'nearest',
+        });
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [selectedLang, chosenLevel, isChangingLevel]);
+
   useEffect(() => {
     return () => {
       lessonSpeechResolvedRef.current = true;
@@ -151,6 +203,25 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
       speechSessionRef.current = null;
     };
   }, []);
+
+  const closeLessonModal = () => {
+    speechSessionRef.current?.abort();
+    speechSessionRef.current = null;
+    setIsRecording(false);
+    setActiveLesson(null);
+    playChime('click');
+  };
+
+  useEffect(() => {
+    if (!activeLesson) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeLessonModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeLesson]);
 
   const handleSelectStartingLevel = (level: LearningLevel) => {
     onUpdateUser({
@@ -337,46 +408,170 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Language Selector Header */}
-      <div className="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3.5 shadow-md">
-        <div className="flex items-center justify-between mb-2.5 gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
-            Idiomas del Ecuador (6) y Globales (2)
-          </span>
-          <span className="text-[11px] text-sky-200 bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700 whitespace-nowrap">
-            {activeLangInfo.totalLearners} estudiantes
-          </span>
+      {/* Language Selector Header & Responsive Horizontal Carousel */}
+      <div className="bg-slate-900/90 border border-slate-700/80 rounded-2xl p-3.5 sm:p-4 shadow-md space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center justify-between sm:justify-start gap-2 flex-wrap">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-400">
+              Idiomas del Ecuador (6) y Globales (2)
+            </span>
+            <span className="text-[11px] text-sky-200 bg-slate-800 px-2.5 py-0.5 rounded-full border border-slate-700 whitespace-nowrap">
+              {activeLangInfo.totalLearners} estudiantes
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="jump-lang-ancestral"
+                onClick={() =>
+                  scrollCarouselTo(
+                    langTrackRef,
+                    getLanguageCategoryTargetIndex(LANGUAGES_CATALOG, 'ancestral'),
+                    setLangSlideIdx,
+                    LANGUAGES_CATALOG.length
+                  )
+                }
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border whitespace-nowrap transition ${
+                  LANGUAGES_CATALOG[clampCarouselIndex(langSlideIdx, LANGUAGES_CATALOG.length)]?.category === 'ancestral'
+                    ? 'bg-amber-500 text-slate-950 border-amber-300'
+                    : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                Nativos EC (6)
+              </button>
+              <button
+                type="button"
+                data-testid="jump-lang-global"
+                onClick={() =>
+                  scrollCarouselTo(
+                    langTrackRef,
+                    getLanguageCategoryTargetIndex(LANGUAGES_CATALOG, 'global'),
+                    setLangSlideIdx,
+                    LANGUAGES_CATALOG.length
+                  )
+                }
+                className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold border whitespace-nowrap transition ${
+                  LANGUAGES_CATALOG[clampCarouselIndex(langSlideIdx, LANGUAGES_CATALOG.length)]?.category === 'global'
+                    ? 'bg-sky-400 text-slate-950 border-sky-300'
+                    : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                Globales (2)
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="text-[11px] font-mono font-bold text-amber-200 bg-slate-950/70 border border-slate-700 px-2 py-0.5 rounded-full">
+                {clampCarouselIndex(langSlideIdx, LANGUAGES_CATALOG.length) + 1} / {LANGUAGES_CATALOG.length}
+              </span>
+              <button
+                type="button"
+                data-testid="lang-carousel-prev"
+                aria-label="Idioma anterior"
+                onClick={() =>
+                  scrollCarouselTo(
+                    langTrackRef,
+                    stepCarouselIndex(langSlideIdx, -1, LANGUAGES_CATALOG.length),
+                    setLangSlideIdx,
+                    LANGUAGES_CATALOG.length
+                  )
+                }
+                className="w-8 h-8 rounded-full bg-slate-800/90 hover:bg-amber-500 hover:text-slate-950 text-amber-300 border border-amber-500/40 flex items-center justify-center transition active:scale-95"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="lang-carousel-next"
+                aria-label="Siguiente idioma"
+                onClick={() =>
+                  scrollCarouselTo(
+                    langTrackRef,
+                    stepCarouselIndex(langSlideIdx, 1, LANGUAGES_CATALOG.length),
+                    setLangSlideIdx,
+                    LANGUAGES_CATALOG.length
+                  )
+                }
+                className="w-8 h-8 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 flex items-center justify-center shadow-sm transition active:scale-95"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {LANGUAGES_CATALOG.map(lang => {
+        <div
+          ref={langTrackRef}
+          data-testid="language-selector-carousel"
+          onScroll={e => {
+            const el = e.currentTarget;
+            const firstChild = el.children[0] as HTMLElement | undefined;
+            if (!firstChild || firstChild.offsetWidth <= 0) return;
+            const approxIdx = Math.round(el.scrollLeft / (firstChild.offsetWidth + 10));
+            setLangSlideIdx(clampCarouselIndex(approxIdx, LANGUAGES_CATALOG.length));
+          }}
+          className="flex gap-2.5 sm:gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-1.5"
+        >
+          {LANGUAGES_CATALOG.map((lang, idx) => {
             const isSelected = lang.code === selectedLang;
             return (
               <button
                 key={lang.code}
+                type="button"
+                data-testid={`select-lang-${lang.code}`}
+                aria-pressed={isSelected}
                 onClick={() => {
                   setSelectedLang(lang.code);
                   setIsChangingLevel(false);
                   onUpdateUser({ currentLanguage: lang.code });
-                  playChime('click');
+                  scrollCarouselTo(langTrackRef, idx, setLangSlideIdx, LANGUAGES_CATALOG.length);
                 }}
-                className={`p-2.5 rounded-xl border text-left transition relative ${
+                className={`w-[62%] sm:w-[38%] md:w-[31%] lg:w-[23.5%] shrink-0 snap-start p-3 rounded-xl border text-left transition relative ${
                   isSelected
                     ? 'bg-gradient-to-b from-amber-500/20 to-indigo-950/80 border-amber-400 shadow-sm ring-1 ring-amber-400/40'
                     : 'bg-slate-800/50 border-slate-700/80 hover:bg-slate-800 hover:border-slate-600'
                 }`}
               >
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between mb-1.5 gap-1">
                   <span className="text-xl">{lang.flag}</span>
-                  {lang.category === 'ancestral' && (
+                  {lang.category === 'ancestral' ? (
                     <span className="text-[9px] bg-amber-500/20 text-amber-300 font-bold px-1.5 py-0.5 rounded border border-amber-500/30">
                       Nativo EC
+                    </span>
+                  ) : (
+                    <span className="text-[9px] bg-sky-500/20 text-sky-300 font-bold px-1.5 py-0.5 rounded border border-sky-500/30">
+                      Global
                     </span>
                   )}
                 </div>
                 <div className="font-bold text-xs text-white truncate">{lang.name}</div>
                 <div className="text-[10px] text-slate-300 truncate">{lang.nativeName}</div>
               </button>
+            );
+          })}
+        </div>
+
+        <div
+          className="flex items-center justify-center gap-1.5"
+          role="group"
+          aria-label="Paginación de idiomas"
+        >
+          {LANGUAGES_CATALOG.map((lang, idx) => {
+            const isActive = clampCarouselIndex(langSlideIdx, LANGUAGES_CATALOG.length) === idx;
+            return (
+              <button
+                key={lang.code}
+                type="button"
+                aria-label={`Ver idioma ${lang.name}`}
+                onClick={() =>
+                  scrollCarouselTo(langTrackRef, idx, setLangSlideIdx, LANGUAGES_CATALOG.length)
+                }
+                className={`h-1.5 rounded-full transition-all ${
+                  isActive ? 'w-5 bg-amber-400' : 'w-1.5 bg-slate-700 hover:bg-slate-500'
+                }`}
+              />
             );
           })}
         </div>
@@ -457,7 +652,59 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* Responsive Horizontal Level Carousel Header & Navigation (Phones & Tablets) */}
+          <div className="flex items-center justify-between gap-2 lg:hidden">
+            <span className="text-[11px] font-bold text-sky-200 bg-slate-950/70 border border-slate-700 px-2.5 py-1 rounded-full font-mono">
+              Nivel {clampCarouselIndex(levelPickerSlideIdx, LEVEL_OPTIONS.length) + 1} / {LEVEL_OPTIONS.length}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="level-picker-prev"
+                aria-label="Nivel anterior"
+                onClick={() =>
+                  scrollCarouselTo(
+                    levelPickerTrackRef,
+                    stepCarouselIndex(levelPickerSlideIdx, -1, LEVEL_OPTIONS.length),
+                    setLevelPickerSlideIdx,
+                    LEVEL_OPTIONS.length
+                  )
+                }
+                className="w-9 h-9 rounded-full bg-slate-800/90 hover:bg-sky-500 hover:text-slate-950 text-sky-300 border border-sky-500/40 flex items-center justify-center transition active:scale-95"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="level-picker-next"
+                aria-label="Siguiente nivel"
+                onClick={() =>
+                  scrollCarouselTo(
+                    levelPickerTrackRef,
+                    stepCarouselIndex(levelPickerSlideIdx, 1, LEVEL_OPTIONS.length),
+                    setLevelPickerSlideIdx,
+                    LEVEL_OPTIONS.length
+                  )
+                }
+                className="w-9 h-9 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 flex items-center justify-center shadow-md transition active:scale-95"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            ref={levelPickerTrackRef}
+            data-testid="level-placement-carousel"
+            onScroll={e => {
+              const el = e.currentTarget;
+              const firstChild = el.children[0] as HTMLElement | undefined;
+              if (!firstChild || firstChild.offsetWidth <= 0) return;
+              const approxIdx = Math.round(el.scrollLeft / (firstChild.offsetWidth + 12));
+              setLevelPickerSlideIdx(clampCarouselIndex(approxIdx, LEVEL_OPTIONS.length));
+            }}
+            className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2"
+          >
             {LEVEL_OPTIONS.map(option => {
               const isCurrent = chosenLevel === option.id;
               return (
@@ -466,7 +713,7 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
                   type="button"
                   data-testid={`select-level-${option.id}`}
                   onClick={() => handleSelectStartingLevel(option.id)}
-                  className={`p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 group ${
+                  className={`w-[84%] sm:w-[58%] md:w-[46%] lg:w-[calc((100%-24px)/3)] shrink-0 snap-start p-4 rounded-2xl border text-left transition-all flex flex-col justify-between gap-3 group ${
                     isCurrent
                       ? 'bg-sky-500/20 border-sky-400 ring-1 ring-sky-400/50'
                       : 'bg-slate-800/70 hover:bg-slate-800 border-slate-700 hover:border-amber-400/70'
@@ -479,7 +726,7 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
                       </span>
                       <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-amber-300 transition" />
                     </div>
-                    <h3 className="text-sm font-extrabold text-white">{option.title}</h3>
+                    <h3 className="text-sm sm:text-base font-extrabold text-white">{option.title}</h3>
                     <div className="text-[11px] font-semibold text-sky-300">{option.cefr}</div>
                     <p className="text-xs text-slate-300 leading-relaxed">{option.summary}</p>
                   </div>
@@ -492,34 +739,57 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
               );
             })}
           </div>
+
+          <div
+            className="flex items-center justify-center gap-1.5 lg:hidden"
+            role="group"
+            aria-label="Paginación de niveles iniciales"
+          >
+            {LEVEL_OPTIONS.map((option, idx) => {
+              const isActive = clampCarouselIndex(levelPickerSlideIdx, LEVEL_OPTIONS.length) === idx;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-label={`Ver nivel ${option.title}`}
+                  onClick={() =>
+                    scrollCarouselTo(levelPickerTrackRef, idx, setLevelPickerSlideIdx, LEVEL_OPTIONS.length)
+                  }
+                  className={`h-2 rounded-full transition-all ${
+                    isActive ? 'w-6 bg-amber-400' : 'w-2 bg-slate-700 hover:bg-slate-500'
+                  }`}
+                />
+              );
+            })}
+          </div>
         </section>
       ) : (
-        /* STEP 2: DUOLINGO-STYLE WINDING DAILY PATH */
+        /* STEP 2: RESPONSIVE HORIZONTAL LEVEL & DAY CAROUSEL (ADAPTED TO MOBILE, TABLET & DESKTOP) */
         <section
           key={`daily-path-${selectedLang}-${chosenLevel}`}
           aria-label="Camino diario de aprendizaje"
           data-testid="daily-learning-path"
-          className="bg-slate-900/85 border border-slate-700/80 rounded-2xl p-4 sm:p-5 shadow-md space-y-5 animate-section-enter"
+          className="bg-slate-900/85 border border-slate-700/80 rounded-2xl p-3.5 sm:p-5 shadow-md space-y-4 animate-section-enter"
         >
           {/* Path Header & Level Status */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-slate-800">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-slate-800">
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-sky-300 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Camino Diario • {activeLangInfo.name}</span>
+                  <span>Niveles en {activeLangInfo.name}</span>
                 </span>
                 <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40">
                   Nivel: {levelLabelMap[chosenLevel]}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-1">
-                Cada día desbloquea el siguiente. Todos los módulos entrenan{' '}
+                Desliza horizontalmente por cada nivel y día. Cada módulo entrena{' '}
                 <strong className="text-white">🎧 Escucha → ✍️ Escribe → 🗣️ Habla</strong>.
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start sm:self-auto">
+            <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
               <div className="px-3 py-1.5 rounded-xl bg-slate-950/80 border border-slate-700 text-xs font-bold text-sky-300">
                 Progreso: {progressSummary.completedOrSkippedDays}/{progressSummary.totalDays} días ({progressSummary.percent}%)
               </div>
@@ -546,9 +816,94 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
             />
           </div>
 
-          {/* Winding Path Nodes */}
-          <div className="relative py-2 flex flex-col items-center space-y-6">
-            {lessonsForLang.map((lesson, idx) => {
+          {/* Stage Quick-Jump Tabs + Carousel Arrows */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+              {(['principiante', 'intermedio', 'avanzado'] as const).map((lvl, idx) => {
+                const activeLessonItem =
+                  lessonsForLang[clampCarouselIndex(dailySlideIdx, lessonsForLang.length)];
+                const isStageFocused = activeLessonItem?.moduleLevel === lvl;
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    data-testid={`jump-level-${lvl}`}
+                    onClick={() => {
+                      const targetIdx = getLevelCarouselTargetIndex(lessonsForLang, lvl);
+                      scrollCarouselTo(
+                        dailyTrackRef,
+                        targetIdx,
+                        setDailySlideIdx,
+                        lessonsForLang.length
+                      );
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border whitespace-nowrap shrink-0 transition ${
+                      isStageFocused
+                        ? 'bg-amber-500 text-slate-950 border-amber-300 shadow-xs'
+                        : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    Etapa {idx + 1} · {levelLabelMap[lvl]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {lessonsForLang.length > 1 && (
+              <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                <span className="text-[11px] font-mono font-bold text-amber-200 bg-slate-950/70 border border-slate-700 px-2.5 py-1 rounded-full">
+                  {clampCarouselIndex(dailySlideIdx, lessonsForLang.length) + 1} / {lessonsForLang.length}
+                </span>
+                <button
+                  type="button"
+                  data-testid="daily-carousel-prev"
+                  aria-label="Módulo o nivel anterior"
+                  onClick={() =>
+                    scrollCarouselTo(
+                      dailyTrackRef,
+                      stepCarouselIndex(dailySlideIdx, -1, lessonsForLang.length),
+                      setDailySlideIdx,
+                      lessonsForLang.length
+                    )
+                  }
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-800/90 hover:bg-amber-500 hover:text-slate-950 text-amber-300 border border-amber-500/40 flex items-center justify-center transition active:scale-95"
+                >
+                  <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="daily-carousel-next"
+                  aria-label="Siguiente módulo o nivel"
+                  onClick={() =>
+                    scrollCarouselTo(
+                      dailyTrackRef,
+                      stepCarouselIndex(dailySlideIdx, 1, lessonsForLang.length),
+                      setDailySlideIdx,
+                      lessonsForLang.length
+                    )
+                  }
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-300 flex items-center justify-center shadow-md transition active:scale-95"
+                >
+                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Horizontal Snap Carousel Track (Mobile 1 card + peek, Tablet 2 cards, Desktop 3 cards) */}
+          <div
+            ref={dailyTrackRef}
+            data-testid="daily-path-carousel"
+            onScroll={e => {
+              const el = e.currentTarget;
+              const firstChild = el.children[0] as HTMLElement | undefined;
+              if (!firstChild || firstChild.offsetWidth <= 0) return;
+              const approxIdx = Math.round(el.scrollLeft / (firstChild.offsetWidth + 14));
+              setDailySlideIdx(clampCarouselIndex(approxIdx, lessonsForLang.length));
+            }}
+            className="flex gap-3.5 sm:gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-3"
+          >
+            {lessonsForLang.map(lesson => {
               const status = evaluateDailyNodeStatus({
                 lesson,
                 allLessons: lessonsForLang,
@@ -557,71 +912,56 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
                 isPro: user.isPro,
               });
 
-              const offsetClass = PATH_NODE_OFFSETS[idx % PATH_NODE_OFFSETS.length];
               const isNextRecommended =
                 status === 'active' && lesson.dayNumber === progressSummary.nextRecommendedDay;
-              const isFirstOfSection =
-                idx === 0 || lessonsForLang[idx - 1].moduleLevel !== lesson.moduleLevel;
+              const stageNum =
+                lesson.moduleLevel === 'principiante'
+                  ? '1'
+                  : lesson.moduleLevel === 'intermedio'
+                  ? '2'
+                  : '3';
 
               return (
-                <React.Fragment key={lesson.id}>
-                  {/* Level Unit Banner */}
-                  {isFirstOfSection && (
-                    <div
-                      className={`w-full rounded-2xl p-3 border flex items-center justify-between gap-2 ${
-                        lesson.moduleLevel === 'principiante'
-                          ? 'bg-gradient-to-r from-sky-950/90 to-slate-900 border-sky-500/40'
-                          : lesson.moduleLevel === 'intermedio'
-                          ? 'bg-gradient-to-r from-indigo-950/90 to-slate-900 border-indigo-400/40'
-                          : 'bg-gradient-to-r from-amber-950/60 to-slate-900 border-amber-400/40'
-                      }`}
-                    >
-                      <div>
-                        <span className="text-[10px] font-black uppercase tracking-widest text-amber-400 block">
-                          Etapa {lesson.moduleLevel === 'principiante' ? '1' : lesson.moduleLevel === 'intermedio' ? '2' : '3'}
-                        </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-white">
-                          {levelLabelMap[lesson.moduleLevel]}
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-slate-950/70 text-slate-200 border border-slate-700">
-                        🎧 Escucha · ✍️ Escribe · 🗣️ Habla
+                <article
+                  key={lesson.id}
+                  data-testid={`day-node-${lesson.dayNumber}`}
+                  className={`w-[86%] sm:w-[58%] md:w-[47%] lg:w-[32%] shrink-0 snap-start rounded-2xl border p-4 flex flex-col justify-between gap-3.5 transition ${
+                    status === 'active'
+                      ? 'bg-gradient-to-b from-slate-800/95 to-slate-900 border-amber-400/80 shadow-lg ring-1 ring-amber-400/30'
+                      : status === 'completed'
+                      ? 'bg-gradient-to-b from-sky-950/60 to-slate-900 border-sky-500/60'
+                      : status === 'skipped'
+                      ? 'bg-slate-800/60 border-slate-700/80'
+                      : 'bg-slate-950/80 border-slate-800 opacity-90'
+                  }`}
+                >
+                  {/* Card Top Stage Banner & Milestone */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${
+                          lesson.moduleLevel === 'principiante'
+                            ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                            : lesson.moduleLevel === 'intermedio'
+                            ? 'bg-indigo-500/20 text-indigo-300 border-indigo-400/40'
+                            : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                        }`}
+                      >
+                        Etapa {stageNum} · {levelLabelMap[lesson.moduleLevel]}
+                      </span>
+
+                      <span className="text-amber-300 font-mono font-bold text-[11px] shrink-0">
+                        +{lesson.xpReward} XP
                       </span>
                     </div>
-                  )}
 
-                  {/* Staggered Winding Node Card */}
-                  <div className={`w-full max-w-md flex flex-col items-center relative ${offsetClass} transition-transform`}>
-                    {idx > 0 && !isFirstOfSection && (
-                      <div className="w-1 h-5 bg-slate-700 rounded-full -mt-4 mb-2" aria-hidden="true" />
-                    )}
-
-                    {/* Floating active callout */}
-                    {isNextRecommended && (
-                      <div className="mb-2 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-md">
-                        Empezar Día {lesson.dayNumber}
-                      </div>
-                    )}
-
-                    <div
-                      data-testid={`day-node-${lesson.dayNumber}`}
-                      className={`w-full rounded-2xl border p-3.5 flex items-center gap-3.5 transition ${
-                        status === 'active'
-                          ? 'bg-slate-800/95 border-amber-400/80 shadow-lg ring-1 ring-amber-400/30'
-                          : status === 'completed'
-                          ? 'bg-sky-950/50 border-sky-500/60'
-                          : status === 'skipped'
-                          ? 'bg-slate-800/50 border-slate-700/80'
-                          : 'bg-slate-950/70 border-slate-800 opacity-85'
-                      }`}
-                    >
-                      {/* Circular Duolingo-style Milestone Button */}
+                    <div className="flex items-center gap-3">
                       <button
                         type="button"
                         onClick={() => handleStartLesson(lesson, status)}
                         disabled={status === 'locked'}
                         aria-label={`Día ${lesson.dayNumber}: ${lesson.title}`}
-                        className={`w-14 h-14 rounded-full flex flex-col items-center justify-center shrink-0 font-black text-xs border-b-4 transition active:translate-y-0.5 ${
+                        className={`w-13 h-13 sm:w-14 sm:h-14 rounded-full flex flex-col items-center justify-center shrink-0 font-black text-xs border-b-4 transition active:translate-y-0.5 ${
                           status === 'completed'
                             ? 'bg-sky-500 border-sky-700 text-slate-950'
                             : status === 'skipped'
@@ -647,13 +987,16 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
                         )}
                       </button>
 
-                      {/* Day Module Summary */}
-                      <div className="flex-1 min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-xs font-extrabold text-white truncate">{lesson.title}</span>
+                          {isNextRecommended && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black uppercase tracking-wider">
+                              Recomendado
+                            </span>
+                          )}
                           {status === 'skipped' && (
                             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
-                              Nivel superado
+                              Superado
                             </span>
                           )}
                           {status === 'pro_locked' && (
@@ -662,67 +1005,106 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-300 mt-0.5 line-clamp-2">{lesson.description}</p>
-                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
-                          <span className="text-sky-300 font-semibold">🎧 Escucha · ✍️ Escribe · 🗣️ Habla</span>
-                          <span className="text-amber-300 font-mono font-bold">+{lesson.xpReward} XP</span>
-                        </div>
+                        <h3 className="text-sm font-extrabold text-white mt-0.5 line-clamp-2">
+                          {lesson.title}
+                        </h3>
                       </div>
-
-                      {/* Explicit Action Button */}
-                      <button
-                        type="button"
-                        onClick={() => handleStartLesson(lesson, status)}
-                        disabled={status === 'locked'}
-                        aria-label={
-                          status === 'locked'
-                            ? `Día ${lesson.dayNumber} bloqueado`
-                            : status === 'pro_locked'
-                            ? `Desbloquear Día ${lesson.dayNumber} con Pro`
-                            : status === 'completed' || status === 'skipped'
-                            ? `Repasar Día ${lesson.dayNumber}`
-                            : `Iniciar Día ${lesson.dayNumber}`
-                        }
-                        className={`px-3 py-2 rounded-xl font-bold text-xs flex items-center gap-1 shrink-0 transition ${
-                          status === 'locked'
-                            ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                            : status === 'pro_locked'
-                            ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/50'
-                            : status === 'completed' || status === 'skipped'
-                            ? 'bg-slate-700 hover:bg-slate-600 text-white'
-                            : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow'
-                        }`}
-                      >
-                        {status === 'locked' ? (
-                          <Lock className="w-3.5 h-3.5" />
-                        ) : status === 'pro_locked' ? (
-                          <>
-                            <Crown className="w-3.5 h-3.5" />
-                            <span>Pro</span>
-                          </>
-                        ) : status === 'completed' || status === 'skipped' ? (
-                          <>
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            <span>Repasar</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5 fill-slate-950" />
-                            <span>Iniciar</span>
-                          </>
-                        )}
-                      </button>
                     </div>
+
+                    <p className="text-xs text-slate-300 leading-relaxed line-clamp-3">
+                      {lesson.description}
+                    </p>
                   </div>
-                </React.Fragment>
+
+                  {/* Card Footer */}
+                  <div className="pt-3 border-t border-slate-800/90 space-y-2.5">
+                    <div className="text-[11px] text-sky-300 font-semibold flex items-center justify-between">
+                      <span>🎧 Escucha · ✍️ Escribe · 🗣️ Habla</span>
+                      <span className="font-mono text-[10px] text-slate-400">Día {lesson.dayNumber}/5</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleStartLesson(lesson, status)}
+                      disabled={status === 'locked'}
+                      aria-label={
+                        status === 'locked'
+                          ? `Día ${lesson.dayNumber} bloqueado`
+                          : status === 'pro_locked'
+                          ? `Desbloquear Día ${lesson.dayNumber} con Pro`
+                          : status === 'completed' || status === 'skipped'
+                          ? `Repasar Día ${lesson.dayNumber}`
+                          : `Iniciar Día ${lesson.dayNumber}`
+                      }
+                      className={`w-full py-2.5 px-3 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 transition ${
+                        status === 'locked'
+                          ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          : status === 'pro_locked'
+                          ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/50'
+                          : status === 'completed' || status === 'skipped'
+                          ? 'bg-slate-700 hover:bg-slate-600 text-white'
+                          : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow'
+                      }`}
+                    >
+                      {status === 'locked' ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Completa el Día {lesson.dayNumber - 1}</span>
+                        </>
+                      ) : status === 'pro_locked' ? (
+                        <>
+                          <Crown className="w-3.5 h-3.5" />
+                          <span>Desbloquear con Pro</span>
+                        </>
+                      ) : status === 'completed' || status === 'skipped' ? (
+                        <>
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Repasar Día {lesson.dayNumber}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 fill-slate-950" />
+                          <span>Iniciar Día {lesson.dayNumber}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </article>
               );
             })}
           </div>
+
+          {lessonsForLang.length > 1 && (
+            <div
+              className="flex items-center justify-center gap-1.5 pt-0.5"
+              role="group"
+              aria-label="Paginación de niveles y días"
+            >
+              {lessonsForLang.map((lesson, idx) => {
+                const isActive = clampCarouselIndex(dailySlideIdx, lessonsForLang.length) === idx;
+                return (
+                  <button
+                    key={lesson.id}
+                    type="button"
+                    aria-label={`Ir a Día ${lesson.dayNumber}: ${lesson.title}`}
+                    onClick={() =>
+                      scrollCarouselTo(dailyTrackRef, idx, setDailySlideIdx, lessonsForLang.length)
+                    }
+                    className={`h-2 rounded-full transition-all ${
+                      isActive
+                        ? 'w-6 bg-amber-400 shadow-sm shadow-amber-400/50'
+                        : 'w-2 bg-slate-700 hover:bg-slate-500'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
-      {/* Google AdSense Placement (Automatically hidden when user is Pro) */}
-      <GoogleAdSenseBanner
+      {/* Google AdMob Placement (Automatically hidden when user is Pro) */}
+      <GoogleAdMobBanner
         user={user}
         slotName="Ruta de Idiomas"
         format="horizontal"
@@ -736,34 +1118,40 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
         onUpdateUser={onUpdateUser}
       />
 
-      {/* ACTIVE LESSON MODAL OVERLAY (Consistent 3-Skill Loop: Escucha -> Escribe -> Habla) */}
-      {activeLesson && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-            {/* Modal Header */}
-            <div className="bg-slate-950/90 p-3.5 border-b border-slate-800 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block">
-                  {activeLesson.moduleLevel.toUpperCase()} • {activeLesson.title}
-                </span>
-                <span className="text-xs text-white font-semibold">
-                  Paso {currentExerciseIndex + 1} de {activeLesson.exercises.length}
-                </span>
+      {/* ACTIVE LESSON MODAL OVERLAY (Portaled so X button is never clipped on mobile or scroll frames) */}
+      {activeLesson &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeLesson.title}
+            data-testid="lesson-viewer-modal"
+            className="fixed inset-0 z-[70] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4"
+          >
+            <div className="animate-modal-enter bg-slate-900 border border-slate-700/80 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[94dvh]">
+              {/* Modal Header */}
+              <div className="bg-slate-950/95 p-3.5 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider block truncate">
+                    {activeLesson.moduleLevel.toUpperCase()} • {activeLesson.title}
+                  </span>
+                  <span className="text-xs text-white font-semibold">
+                    Paso {currentExerciseIndex + 1} de {activeLesson.exercises.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="close-lesson-modal-btn"
+                  onClick={closeLessonModal}
+                  className="shrink-0 h-9 px-3 rounded-xl bg-slate-800 hover:bg-red-600/85 border border-slate-600 text-white flex items-center justify-center gap-1.5 text-xs font-extrabold shadow-md transition active:scale-95"
+                  aria-label="Cerrar lección"
+                  title="Cerrar"
+                >
+                  <X className="w-4 h-4 shrink-0" />
+                  <span>Cerrar</span>
+                </button>
               </div>
-              <button
-                onClick={() => {
-                  speechSessionRef.current?.abort();
-                  speechSessionRef.current = null;
-                  setIsRecording(false);
-                  setActiveLesson(null);
-                  playChime('click');
-                }}
-                className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center text-xs font-bold"
-                aria-label="Cerrar lección"
-              >
-                ✕
-              </button>
-            </div>
 
             {/* Uniform 3-Skill Stepper Strip across EVERY module */}
             <div className="bg-slate-900/95 px-3.5 py-2 border-b border-slate-800 grid grid-cols-3 gap-2 text-[11px] font-bold">
@@ -1260,7 +1648,8 @@ export const LanguageLearning: React.FC<LanguageLearningProps> = ({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Floating Bubble Chat for Conversational Kichwa / Shuar Practice with Real-Time Grammar Correction */}

@@ -1,0 +1,66 @@
+name: Compilar APK Android (Capacitor + AdMob)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código fuente
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Configurar Java 21 (para Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Instalar dependencias y compilar frontend Vite
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://ais-pre-nu5ss5wkcvtlwm3bf4h3tu-553059019437.us-east1.run.app' }}
+          VITE_ADMOB_APP_ID: ${{ vars.VITE_ADMOB_APP_ID || 'ca-app-pub-3940256099942544~3347511713' }}
+          VITE_ADMOB_BANNER_UNIT_ID: ${{ vars.VITE_ADMOB_BANNER_UNIT_ID || '' }}
+          VITE_ADMOB_INTERSTITIAL_UNIT_ID: ${{ vars.VITE_ADMOB_INTERSTITIAL_UNIT_ID || '' }}
+          VITE_ADMOB_REWARDED_UNIT_ID: ${{ vars.VITE_ADMOB_REWARDED_UNIT_ID || '' }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Generar y sincronizar proyecto Android Capacitor
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Inyectar APPLICATION_ID de Google AdMob en AndroidManifest.xml
+        env:
+          ADMOB_APP_ID: ${{ vars.VITE_ADMOB_APP_ID || 'ca-app-pub-3940256099942544~3347511713' }}
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
+            sed -i "s|</application>|    <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"/>\n    </application>|" "$MANIFEST"
+          fi
+
+      - name: Compilar APK Debug con Gradle
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Subir APK compilado como Artefacto descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: yachay-y-raices-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

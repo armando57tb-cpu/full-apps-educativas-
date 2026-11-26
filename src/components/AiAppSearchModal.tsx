@@ -12,6 +12,7 @@ import {
 } from '../data/languages';
 import { CULTURAL_MYTHS } from '../data/myths';
 import { playChime } from '../utils/audioSpeech';
+import { apiUrl } from '../utils/apiBase';
 import {
   Search,
   Sparkles,
@@ -83,7 +84,7 @@ export const AiAppSearchModal: React.FC<AiAppSearchModalProps> = ({
     const contextSnippets = buildGeminiSearchContext(localHits, 6);
 
     try {
-      const res = await fetch('/api/ai/search', {
+      const res = await fetch(apiUrl('/api/ai/search'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

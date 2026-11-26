@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Chess, Square, Move, PieceSymbol, Color } from 'chess.js';
 import { UserProfile } from '../types';
 import { playChime } from '../utils/audioSpeech';
-import { GoogleAdSenseBanner } from './GoogleAdSenseBanner';
+import { GoogleAdMobBanner } from './GoogleAdMobBanner';
 import confetti from 'canvas-confetti';
 import {
   Users,
@@ -885,8 +885,8 @@ export const ChessGame: React.FC<ChessGameProps> = ({
         </div>
       </div>
 
-      {/* Google AdSense Placement (Hidden automatically for Pro users) */}
-      <GoogleAdSenseBanner
+      {/* Google AdMob Placement (Hidden automatically for Pro users) */}
+      <GoogleAdMobBanner
         user={user}
         slotName="Arena de Ajedrez"
         format="horizontal"

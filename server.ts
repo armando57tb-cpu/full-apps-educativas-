@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
-  WebSearchResult,
-  WebSourceCategory,
+  type WebSearchResult,
+  type WebSourceCategory,
   normalizeNavigableUrl,
   isSafePublicHttpUrl,
   extractHostname,
   extractReadableHtmlContent,
   dedupeWebSearchResults,
-} from './src/utils/webBrowserLogic';
+} from './src/utils/webBrowserLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -158,6 +158,27 @@ function formatFriendlyGeminiError(err: unknown): { status: number; message: str
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  // Allow Capacitor Android/iOS WebView origins to reach backend /api/* routes from packaged APKs
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      origin &&
+      (origin === 'https://localhost' ||
+        origin === 'http://localhost' ||
+        origin.startsWith('http://localhost:') ||
+        origin.startsWith('capacitor://') ||
+        origin.startsWith('ionic://'))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+    next();
+  });
 
   // AI in-app knowledge & learning search endpoint powered by Gemini
   app.post('/api/ai/search', async (req, res) => {

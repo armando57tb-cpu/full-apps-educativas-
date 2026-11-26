@@ -7,6 +7,7 @@ import {
   extractHostname,
 } from '../utils/webBrowserLogic';
 import { playChime } from '../utils/audioSpeech';
+import { apiUrl } from '../utils/apiBase';
 import {
   Globe,
   Search,
@@ -119,7 +120,7 @@ export const WebAcademicBrowserModal: React.FC<WebAcademicBrowserModalProps> = (
       playChime('click');
 
       try {
-        const res = await fetch('/api/web/search', {
+        const res = await fetch(apiUrl('/api/web/search'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -177,7 +178,7 @@ export const WebAcademicBrowserModal: React.FC<WebAcademicBrowserModalProps> = (
       playChime('click');
 
       try {
-        const res = await fetch('/api/web/read', {
+        const res = await fetch(apiUrl('/api/web/read'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: normalized }),

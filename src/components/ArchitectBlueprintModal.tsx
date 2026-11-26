@@ -275,10 +275,10 @@ export const ArchitectBlueprintModal: React.FC<ArchitectBlueprintModalProps> = (
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <DollarSign className="w-4 h-4 text-amber-400" />
-                    <span>Economía Híbrida: Google AdSense + Pase Vitalicio $1.25 USD</span>
+                    <span>Economía Híbrida: Google AdMob + Pase Vitalicio $1.25 USD</span>
                   </h3>
                   <span className="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded font-bold">
-                    Freemium + AdSense
+                    Freemium + AdMob
                   </span>
                 </div>
 
@@ -296,12 +296,12 @@ export const ArchitectBlueprintModal: React.FC<ArchitectBlueprintModalProps> = (
                   <div className="p-3 bg-slate-950/80 rounded-xl border border-sky-500/50">
                     <div className="text-slate-400 text-[10px]">Margen Neto Operativo</div>
                     <div className="text-xl font-extrabold text-sky-300 mt-1">~$0.91 USD</div>
-                    <div className="text-[10px] text-sky-400">72.8% + ingresos AdSense Free</div>
+                    <div className="text-[10px] text-sky-400">72.8% + ingresos AdMob Free</div>
                   </div>
                 </div>
 
                 <p className="text-[11px] text-slate-300 leading-relaxed">
-                  <strong>Modelo Dual Sostenible:</strong> Los estudiantes en plan gratuito financian la plataforma con ubicaciones no intrusivas de Google AdSense, mientras que el pago único de $1.25 USD remueve los anuncios y habilita certificaciones oficiales y niveles completos.
+                  <strong>Modelo Dual Sostenible:</strong> Los estudiantes en plan gratuito financian la plataforma con ubicaciones no intrusivas de Google AdMob, mientras que el pago único de $1.25 USD remueve los anuncios y habilita certificaciones oficiales y niveles completos.
                 </p>
               </div>
 

@@ -88,9 +88,13 @@ export function playChime(type: 'success' | 'click' | 'bell' | 'error'): void {
 }
 
 /**
- * Text-to-speech for native language words
+ * Text-to-speech for native language words and animated character voices
  */
-export function speakText(text: string, langCode: string = 'es'): void {
+export function speakText(
+  text: string,
+  langCode: string = 'es',
+  voiceOptions?: { pitch?: number; rate?: number }
+): void {
   playChime('bell');
 
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -98,8 +102,10 @@ export function speakText(text: string, langCode: string = 'es'): void {
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.85; // slightly slower for language learners
-    utterance.pitch = 1.0;
+    const rawRate = voiceOptions?.rate ?? 0.85;
+    const rawPitch = voiceOptions?.pitch ?? 1.0;
+    utterance.rate = Math.max(0.6, Math.min(1.6, rawRate));
+    utterance.pitch = Math.max(0.6, Math.min(1.8, rawPitch));
 
     let targetLocale = 'es-EC';
     if (langCode === 'en') targetLocale = 'en-US';

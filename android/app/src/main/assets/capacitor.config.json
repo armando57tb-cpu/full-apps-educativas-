@@ -1,0 +1,13 @@
+{
+	"appId": "com.yachayraices.app",
+	"appName": "Yachay y Raices",
+	"webDir": "dist",
+	"android": {
+		"allowMixedContent": false
+	},
+	"plugins": {
+		"AdMob": {
+			"initializeForTesting": true
+		}
+	}
+}

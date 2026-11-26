@@ -61,7 +61,7 @@ export const FreemiumModal: React.FC<FreemiumModalProps> = ({
 
           <h2 className="text-xl font-black uppercase tracking-tight">Pase Vitalicio Yachay Pro</h2>
           <div className="text-xs font-bold opacity-90 mt-0.5">
-            Acceso ilimitado, sin anuncios AdSense, ajedrez PvP y leyendas
+            Acceso ilimitado, sin anuncios AdMob, ajedrez PvP y leyendas
           </div>
 
           <div className="mt-3 inline-flex items-baseline gap-1 bg-slate-950/90 text-amber-300 px-4 py-1.5 rounded-full font-mono font-bold shadow-md">
@@ -75,7 +75,7 @@ export const FreemiumModal: React.FC<FreemiumModalProps> = ({
           <div className="space-y-2.5 text-xs">
             {[
               { text: 'Desbloqueo de todos los niveles diarios (Intermedio B1 y Avanzado C1)' },
-              { text: 'Experiencia 100% libre de anuncios de Google AdSense' },
+              { text: 'Experiencia 100% libre de anuncios de Google AdMob' },
               { text: 'Modo Multijugador Online (PvP) de Ajedrez con Matchmaking' },
               { text: 'Catálogo completo de Mitos & Leyendas en Video 4K subtitulado' },
               { text: 'Emisión y descarga ilimitada de Certificados Oficiales con QR' },

@@ -13,8 +13,11 @@ import {
   evaluateDailyNodeStatus,
   getPathProgressSummary,
   hasConsistentSkillOrder,
+  getLevelCarouselTargetIndex,
+  getLanguageCategoryTargetIndex,
+  getLanguageSlideIndexByCode,
 } from './pedagogyLogic';
-import { LESSONS_DATABASE } from '../data/languages';
+import { LANGUAGES_CATALOG, LESSONS_DATABASE } from '../data/languages';
 
 test('normalizeText handles accents and punctuation correctly', () => {
   assert.equal(normalizeText('¡Alli puncha, mashi!'), 'alli puncha mashi');
@@ -215,3 +218,23 @@ test('every language module across catalog has 5 daily lessons in listening -> w
     });
   }
 });
+
+test('getLevelCarouselTargetIndex resolves slide index for each language level stage cleanly', () => {
+  const ordered = LESSONS_DATABASE.kichwa.slice().sort((a, b) => a.dayNumber - b.dayNumber);
+  assert.equal(getLevelCarouselTargetIndex(ordered, 'principiante'), 0);
+  assert.equal(getLevelCarouselTargetIndex(ordered, 'intermedio'), 2);
+  assert.equal(getLevelCarouselTargetIndex(ordered, 'avanzado'), 4);
+  assert.equal(getLevelCarouselTargetIndex([], 'intermedio'), 0);
+});
+
+test('language carousel helpers resolve category and language code slide indices', () => {
+  assert.equal(getLanguageCategoryTargetIndex(LANGUAGES_CATALOG, 'ancestral'), 0);
+  assert.equal(getLanguageCategoryTargetIndex(LANGUAGES_CATALOG, 'global'), 6);
+  assert.equal(getLanguageCategoryTargetIndex([], 'global'), 0);
+
+  assert.equal(getLanguageSlideIndexByCode(LANGUAGES_CATALOG, 'kichwa'), 0);
+  assert.equal(getLanguageSlideIndexByCode(LANGUAGES_CATALOG, 'shuar'), 1);
+  assert.equal(getLanguageSlideIndexByCode(LANGUAGES_CATALOG, 'fr'), 7);
+  assert.equal(getLanguageSlideIndexByCode([], 'kichwa'), 0);
+});
+

@@ -3,7 +3,7 @@ import { UserProfile, LanguageCode } from '../types';
 import { CULTURAL_MYTHS } from '../data/myths';
 import { playChime } from '../utils/audioSpeech';
 import { LuffyAvatar } from './GoogleIcons';
-import { GoogleAdSenseBanner } from './GoogleAdSenseBanner';
+import { GoogleAdMobBanner } from './GoogleAdMobBanner';
 import { ProfileStatsSection } from './ProfileStatsSection';
 import {
   Flame,
@@ -243,8 +243,8 @@ export const UserProfileModal: React.FC<UserProfileModalProps> = ({
         )}
       </div>
 
-      {/* Google AdSense Placement */}
-      <GoogleAdSenseBanner
+      {/* Google AdMob Placement */}
+      <GoogleAdMobBanner
         user={user}
         slotName="Perfil y Certificados"
         format="horizontal"

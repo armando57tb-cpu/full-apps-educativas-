@@ -25,6 +25,13 @@ import {
 } from './firebase';
 import { buildFirebaseGoogleProfile, mergeCloudProfileState } from './utils/cloudAuthLogic';
 import { recordDailyXpEarned } from './utils/profileStatsLogic';
+import {
+  AppTheme,
+  THEME_STORAGE_KEY,
+  resolveInitialTheme,
+  toggleAppTheme,
+  applyThemeToDocument,
+} from './utils/themeLogic';
 
 const DEFAULT_SECURITY_SETTINGS: UserSecuritySettings = {
   biometricsEnabled: false,
@@ -96,6 +103,27 @@ export default function App() {
 
   const [currentTab, setCurrentTab] = useState<'languages' | 'chess' | 'myths' | 'profile'>('languages');
   const [viewportMode, setViewportMode] = useState<DeviceViewportMode>('responsive');
+  const [appTheme, setAppTheme] = useState<AppTheme>(() => {
+    try {
+      return resolveInitialTheme(localStorage.getItem(THEME_STORAGE_KEY));
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    applyThemeToDocument(appTheme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, appTheme);
+    } catch {
+      // ignore storage limits
+    }
+  }, [appTheme]);
+
+  const handleToggleTheme = () => {
+    setAppTheme(prev => toggleAppTheme(prev));
+    playChime('click');
+  };
 
   // Modals
   const [isFreemiumOpen, setIsFreemiumOpen] = useState<boolean>(false);
@@ -269,23 +297,44 @@ export default function App() {
     playChime('click');
   };
 
+  const isAutostartPreview =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('autostart') === '1';
   const isAuthenticated = Boolean(firebaseUser);
-  const showAuthSheet = (authInitialized && !isAuthenticated) || isAuthOpen;
+  const showAuthSheet = (!isAutostartPreview && authInitialized && !isAuthenticated) || isAuthOpen;
+
+  const isLightTheme = appTheme === 'light';
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-amber-400 selection:text-slate-950">
+    <div
+      className={`min-h-screen flex flex-col font-sans transition-colors duration-200 selection:bg-amber-400 selection:text-slate-950 ${
+        isLightTheme ? 'bg-slate-100 text-slate-900' : 'bg-slate-950 text-slate-100'
+      }`}
+    >
       {/* Outer shell: switchable between Phone, Tablet, or Fluid Responsive */}
       <div
         className={`flex-1 flex flex-col ${
-          viewportMode !== 'responsive' ? 'items-center justify-center p-2 sm:p-6 bg-slate-900/90' : ''
+          viewportMode !== 'responsive'
+            ? isLightTheme
+              ? 'items-center justify-center p-2 sm:p-6 bg-slate-200/90'
+              : 'items-center justify-center p-2 sm:p-6 bg-slate-900/90'
+            : ''
         }`}
       >
         <div
-          className={`w-full flex-1 flex flex-col bg-gradient-to-b from-slate-950 via-slate-900 to-indigo-950/95 shadow-2xl transition-all duration-300 ${
+          className={`w-full flex-1 flex flex-col shadow-2xl transition-all duration-300 ${
+            isLightTheme
+              ? 'bg-gradient-to-b from-slate-50 via-white to-sky-50/70'
+              : 'bg-gradient-to-b from-slate-950 via-slate-900 to-indigo-950/95'
+          } ${
             viewportMode === 'phone'
-              ? 'max-w-[412px] min-h-[840px] rounded-[44px] border-[10px] border-slate-800 ring-2 ring-sky-500/20 overflow-hidden relative'
+              ? `max-w-[412px] min-h-[840px] rounded-[44px] border-[10px] ring-2 ring-sky-500/20 overflow-hidden relative ${
+                  isLightTheme ? 'border-slate-300' : 'border-slate-800'
+                }`
               : viewportMode === 'tablet'
-              ? 'max-w-[820px] min-h-[960px] rounded-[36px] border-[12px] border-slate-800 ring-2 ring-amber-500/20 overflow-hidden relative'
+              ? `max-w-[820px] min-h-[960px] rounded-[36px] border-[12px] ring-2 ring-amber-500/20 overflow-hidden relative ${
+                  isLightTheme ? 'border-slate-300' : 'border-slate-800'
+                }`
               : 'max-w-6xl mx-auto'
           }`}
         >
@@ -293,6 +342,8 @@ export default function App() {
           <HeaderNav
             user={currentUser}
             currentTab={currentTab}
+            theme={appTheme}
+            onToggleTheme={handleToggleTheme}
             onSelectTab={tab => {
               setCurrentTab(tab);
               playChime('click');
@@ -380,7 +431,13 @@ export default function App() {
 
           {/* Mobile iOS Liquid Glass Rectangular Capsule Bottom Dock */}
           <footer className="sm:hidden sticky bottom-0 z-20 px-3 pt-1 pb-[max(0.65rem,env(safe-area-inset-bottom))] pointer-events-none">
-            <div className="pointer-events-auto grid grid-cols-4 gap-1 p-1.5 rounded-[20px] bg-slate-900/75 backdrop-blur-2xl border border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.28),0_10px_28px_rgba(0,0,0,0.6)] text-center text-[10px] font-bold">
+            <div
+              className={`pointer-events-auto grid grid-cols-4 gap-1 p-1.5 rounded-[20px] backdrop-blur-2xl text-center text-[10px] font-bold ${
+                isLightTheme
+                  ? 'bg-white/90 border border-slate-300/90 shadow-[0_10px_28px_rgba(15,23,42,0.14)]'
+                  : 'bg-slate-900/75 border border-white/20 shadow-[inset_0_1px_1px_rgba(255,255,255,0.28),0_10px_28px_rgba(0,0,0,0.6)]'
+              }`}
+            >
               {[
                 { id: 'languages' as const, icon: '🗣️', label: 'Idiomas' },
                 { id: 'chess' as const, icon: '♟️', label: 'Ajedrez' },
@@ -398,7 +455,11 @@ export default function App() {
                     }}
                     className={`py-2 rounded-[14px] flex flex-col items-center gap-0.5 transition-all ${
                       isActive
-                        ? 'bg-gradient-to-b from-white/25 via-sky-300/18 to-white/10 text-white border border-white/40 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55)]'
+                        ? isLightTheme
+                          ? 'bg-sky-100 text-sky-900 border border-sky-300 shadow-xs'
+                          : 'bg-gradient-to-b from-white/25 via-sky-300/18 to-white/10 text-white border border-white/40 shadow-[inset_0_1px_1px_rgba(255,255,255,0.55)]'
+                        : isLightTheme
+                        ? 'text-slate-600 border border-transparent'
                         : 'text-slate-300 border border-transparent'
                     }`}
                   >

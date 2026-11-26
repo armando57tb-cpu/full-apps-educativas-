@@ -9,6 +9,7 @@ import {
   trimPracticeHistory,
 } from '../utils/aiPracticeLogic';
 import { speakText, playChime } from '../utils/audioSpeech';
+import { apiUrl } from '../utils/apiBase';
 import {
   Sparkles,
   X,
@@ -94,7 +95,7 @@ export const AiLanguageChatBubble: React.FC<AiLanguageChatBubbleProps> = ({
     playChime('click');
 
     try {
-      const res = await fetch('/api/ai/language-practice', {
+      const res = await fetch(apiUrl('/api/ai/language-practice'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

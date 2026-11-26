@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { CulturalMyth, UserProfile } from '../types';
 import { CULTURAL_MYTHS } from '../data/myths';
 import {
@@ -10,8 +11,23 @@ import {
   clampCarouselIndex,
   stepCarouselIndex,
 } from '../utils/mythsLogic';
+import {
+  shouldTriggerPreRollAd,
+  markPreRollWatched,
+} from '../utils/adMonetizationLogic';
+import {
+  getActiveCartoonSceneIndex,
+  seekVideoTimeByDelta,
+  getSceneStartTimestamp,
+  cyclePlaybackSpeed,
+} from '../utils/cartoonSceneLogic';
+import {
+  getActiveCartoonDialogueLine,
+  resolveDialogueLineText,
+} from '../utils/cartoonDialogueLogic';
 import { speakText, playChime } from '../utils/audioSpeech';
-import { GoogleAdSenseBanner } from './GoogleAdSenseBanner';
+import { GoogleAdMobBanner, PreRollVideoAdStage } from './GoogleAdMobBanner';
+import { CartoonVideoPlayer } from './CartoonVideoPlayer';
 import {
   BookOpen,
   Film,
@@ -25,20 +41,26 @@ import {
   ChevronRight,
   ChevronLeft,
   CheckCircle2,
-  XCircle,
   Upload,
   Link as LinkIcon,
   Video as VideoIcon,
   Trash2,
-  AlertCircle,
-  Maximize2,
   RotateCcw,
   Sliders,
   Wand2,
   Camera,
-  Layers,
   Tv,
   Crown,
+  X,
+  Maximize2,
+  Minimize2,
+  Eye,
+  EyeOff,
+  Rewind,
+  FastForward,
+  Repeat,
+  Subtitles,
+  MessageSquare,
 } from 'lucide-react';
 
 interface CulturalLegendsProps {
@@ -76,18 +98,29 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [subtitleLang, setSubtitleLang] = useState<'es' | 'kichwa' | 'shuar' | 'en'>('es');
   const [isVoiceNarrationActive, setIsVoiceNarrationActive] = useState<boolean>(true);
+  const [isVideoFullscreen, setIsVideoFullscreen] = useState<boolean>(false);
+  const [hideVideoOverlays, setHideVideoOverlays] = useState<boolean>(false);
+  const [showSubtitles, setShowSubtitles] = useState<boolean>(true);
+  const [showComicBubbles, setShowComicBubbles] = useState<boolean>(false);
+  const [isLoopEnabled, setIsLoopEnabled] = useState<boolean>(false);
   const [selectedTriviaIndex, setSelectedTriviaIndex] = useState<number | null>(null);
   const [triviaChecked, setTriviaChecked] = useState<boolean>(false);
+  const fullscreenShellRef = useRef<HTMLDivElement | null>(null);
 
-  // AI Video Studio generation state
-  const [selectedAiStyle, setSelectedAiStyle] = useState<string>('cinematic');
+  // AI Video Studio generation state (defaults to animated cartoon / caricatura format)
+  const [selectedAiStyle, setSelectedAiStyle] = useState<string>('cartoon');
   const [selectedAiCamera, setSelectedAiCamera] = useState<string>('pan-zoom');
+  const [videoVisualMode, setVideoVisualMode] = useState<'cartoon' | 'painting'>('cartoon');
   const [isGeneratingAiClip, setIsGeneratingAiClip] = useState<boolean>(false);
   const [generationStage, setGenerationStage] = useState<number>(0);
   const [activeCustomPrompt, setActiveCustomPrompt] = useState<string>('');
   const [aiGeneratedSuccessNotice, setAiGeneratedSuccessNotice] = useState<string | null>(null);
 
-  // Rewarded Google AdSense Ad Gate state (watch ad to unlock locked videos)
+  // Pre-Roll & Rewarded Google AdMob Ad state
+  const [watchedPreRollIds, setWatchedPreRollIds] = useState<string[]>([]);
+  const [preRollActive, setPreRollActive] = useState<boolean>(false);
+  const [preRollSeconds, setPreRollSeconds] = useState<number>(4);
+
   const [adGate, setAdGate] = useState<{
     myth: CulturalMyth;
     targetFormat: 'reader' | 'video' | 'ai-studio' | 'upload';
@@ -111,13 +144,98 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
   const [inputVideoUrl, setInputVideoUrl] = useState<string>('');
   const [uploadSuccessMsg, setUploadSuccessMsg] = useState<string | null>(null);
 
-  // Video playback timer
+  const exitVideoFullscreen = () => {
+    setIsVideoFullscreen(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const toggleVideoFullscreen = () => {
+    if (isVideoFullscreen) {
+      exitVideoFullscreen();
+    } else {
+      setIsVideoFullscreen(true);
+      setTimeout(() => {
+        try {
+          if (fullscreenShellRef.current && fullscreenShellRef.current.requestFullscreen) {
+            fullscreenShellRef.current.requestFullscreen().catch(() => {});
+          }
+        } catch {
+          // Portaled full-viewport overlay handles fullscreen seamlessly when native API is blocked
+        }
+      }, 30);
+    }
+    playChime('click');
+  };
+
+  const closeMythModal = () => {
+    exitVideoFullscreen();
+    setActiveMyth(null);
+    setIsVideoPlaying(false);
+    setPreRollActive(false);
+    setHideVideoOverlays(false);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    playChime('click');
+  };
+
+  // Close open reader/video/ad modals cleanly with Escape key (exit fullscreen first if active)
+  useEffect(() => {
+    if (!activeMyth && !adGate && !isVideoFullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isVideoFullscreen) {
+          exitVideoFullscreen();
+        } else if (adGate) {
+          setAdGate(null);
+          setAdWatchState('choice');
+        } else if (activeMyth) {
+          closeMythModal();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMyth, adGate, isVideoFullscreen]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handleFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsVideoFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  // Pre-Roll Ad countdown timer for Video IA monetization
+  useEffect(() => {
+    if (!activeMyth || activeFormat !== 'video' || !preRollActive) return;
+    if (preRollSeconds <= 0) return;
+    const timer = setTimeout(() => {
+      setPreRollSeconds(prev => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [activeMyth, activeFormat, preRollActive, preRollSeconds]);
+
+  // Video playback timer (paused automatically while pre-roll ad is playing)
   useEffect(() => {
     let timer: NodeJS.Timeout;
-    if (isVideoPlaying && activeMyth && !customVideos[activeMyth.id]) {
+    if (isVideoPlaying && !preRollActive && activeMyth && !customVideos[activeMyth.id]) {
       timer = setInterval(() => {
         setVideoCurrentTime(t => {
           if (t >= activeMyth.videoExperience.durationSec) {
+            if (isLoopEnabled) {
+              lastSpokenSubRef.current = null;
+              return 0;
+            }
             setIsVideoPlaying(false);
             return activeMyth.videoExperience.durationSec;
           }
@@ -126,29 +244,17 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
       }, 1000 / playbackSpeed);
     }
     return () => clearInterval(timer);
-  }, [isVideoPlaying, activeMyth, customVideos, playbackSpeed]);
+  }, [isVideoPlaying, preRollActive, activeMyth, customVideos, playbackSpeed, isLoopEnabled]);
 
-  // Voice narration in sync with subtitles
+  // Character-driven voice synthesis (distinct pitch/rate per character; brief narrator only at t=0)
   const lastSpokenSubRef = useRef<number | null>(null);
   useEffect(() => {
-    if (!isVideoPlaying || !isVoiceNarrationActive || !activeMyth) return;
+    if (!isVideoPlaying || preRollActive || !isVoiceNarrationActive || !activeMyth) return;
 
-    const currentSub = activeMyth.videoExperience.subtitles
-      .slice()
-      .reverse()
-      .find(s => videoCurrentTime >= s.timestampSec);
-
-    if (currentSub && currentSub.timestampSec !== lastSpokenSubRef.current) {
-      lastSpokenSubRef.current = currentSub.timestampSec;
-      const textToSpeak =
-        subtitleLang === 'kichwa' && currentSub.kichwa
-          ? currentSub.kichwa
-          : subtitleLang === 'shuar' && currentSub.shuar
-          ? currentSub.shuar
-          : subtitleLang === 'en'
-          ? currentSub.en
-          : currentSub.es;
-
+    const currentDialogue = getActiveCartoonDialogueLine(activeMyth, videoCurrentTime);
+    if (currentDialogue && currentDialogue.timestampSec !== lastSpokenSubRef.current) {
+      lastSpokenSubRef.current = currentDialogue.timestampSec;
+      const textToSpeak = resolveDialogueLineText(currentDialogue, subtitleLang);
       const langCode =
         subtitleLang === 'kichwa'
           ? 'kichwa'
@@ -158,9 +264,20 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
           ? 'en'
           : 'es';
 
-      speakText(textToSpeak, langCode as any);
+      speakText(textToSpeak, langCode, {
+        pitch: currentDialogue.voicePitch,
+        rate: currentDialogue.voiceRate * playbackSpeed,
+      });
     }
-  }, [videoCurrentTime, isVideoPlaying, isVoiceNarrationActive, subtitleLang, activeMyth]);
+  }, [
+    videoCurrentTime,
+    isVideoPlaying,
+    preRollActive,
+    isVoiceNarrationActive,
+    subtitleLang,
+    activeMyth,
+    playbackSpeed,
+  ]);
 
   const { legends, mythsList, totalCount } = filterAndPartitionNarratives(CULTURAL_MYTHS, {
     categoryFilter: selectedCategory,
@@ -209,7 +326,7 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
     playChime('click');
   };
 
-  // Countdown timer for Rewarded Google AdSense ad
+  // Countdown timer for Rewarded Google AdMob ad
   useEffect(() => {
     if (!adGate || adWatchState !== 'watching') return;
     if (adSecondsRemaining <= 0) {
@@ -233,18 +350,40 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
     myth: CulturalMyth,
     format: 'reader' | 'video' | 'ai-studio' | 'upload'
   ) => {
+    const needsPreRoll =
+      format === 'video' &&
+      !customVideos[myth.id] &&
+      shouldTriggerPreRollAd(user.isPro, myth.id, watchedPreRollIds);
+
     setActiveMyth(myth);
     setActiveFormat(format);
     setCurrentSceneIdx(0);
     setActiveGlossaryTerm(null);
-    setIsVideoPlaying(format === 'video');
+    setVideoVisualMode('cartoon');
+    setIsVideoFullscreen(false);
+    setHideVideoOverlays(false);
+    setPreRollActive(needsPreRoll);
+    setPreRollSeconds(4);
+    setIsVideoPlaying(format === 'video' && !needsPreRoll);
     setVideoCurrentTime(0);
+    lastSpokenSubRef.current = null;
     setSelectedTriviaIndex(null);
     setTriviaChecked(false);
     setUploadSuccessMsg(null);
     setAiGeneratedSuccessNotice(null);
     setActiveCustomPrompt(myth.videoExperience.aiPromptUsed || '');
     playChime('click');
+  };
+
+  const handleCompletePreRollAd = () => {
+    if (!activeMyth) return;
+    setWatchedPreRollIds(prev => markPreRollWatched(prev, activeMyth.id));
+    setPreRollActive(false);
+    setIsVideoPlaying(true);
+    setVideoCurrentTime(0);
+    lastSpokenSubRef.current = null;
+    onUpdateUser({ xp: user.xp + 5 });
+    playChime('success');
   };
 
   const handleSelectMyth = (myth: CulturalMyth, format: 'reader' | 'video' | 'ai-studio' | 'upload') => {
@@ -342,8 +481,10 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
     setTimeout(() => {
       setIsGeneratingAiClip(false);
       setGenerationStage(0);
+      setVideoVisualMode('cartoon');
+      setPreRollActive(false);
       setAiGeneratedSuccessNotice(
-        `¡Clip de video generado con éxito con estilo ${selectedAiStyle.toUpperCase()} y encuadre ${selectedAiCamera}!`
+        `¡Caricatura animada generada con estilo ${selectedAiStyle.toUpperCase()} y cámara ${selectedAiCamera}!`
       );
       playChime('success');
       setActiveFormat('video');
@@ -761,9 +902,9 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
         </section>
       )}
 
-      {/* Mid-Catalog Google AdSense Placement */}
+      {/* Mid-Catalog Google AdMob Placement */}
       {legends.length > 0 && mythsList.length > 0 && (
-        <GoogleAdSenseBanner
+        <GoogleAdMobBanner
           user={user}
           slotName="Entre Leyendas y Mitos"
           format="horizontal"
@@ -873,121 +1014,149 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
         </section>
       )}
 
-      {/* Google AdSense Placement */}
-      <GoogleAdSenseBanner
+      {/* Google AdMob Placement */}
+      <GoogleAdMobBanner
         user={user}
         slotName="Catálogo de Leyendas y Mitos"
         format="infeed"
         onOpenFreemium={onOpenFreemium}
       />
 
-      {/* FULL MYTH MODAL VIEWER */}
-      {activeMyth && (
-        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-slate-900 border border-slate-700/80 rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[94vh]">
-            {/* Modal Header */}
-            <div className="bg-slate-950/90 p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between shrink-0">
-              <div>
-                <div className="flex items-center gap-1.5 mb-0.5">
-                  <span
-                    className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded ${
-                      activeMyth.category === 'mito'
-                        ? 'bg-sky-500/25 text-sky-300'
-                        : 'bg-amber-500/25 text-amber-300'
-                    }`}
-                  >
-                    {activeMyth.category === 'mito' ? 'Mito' : 'Leyenda'}
-                  </span>
-                  <span className="text-[10px] font-bold text-amber-400 uppercase tracking-widest">
-                    {activeMyth.culturalOrigin}
-                  </span>
-                </div>
-                <h3 className="text-sm sm:text-base font-bold text-white">{activeMyth.title}</h3>
-              </div>
+      {/* FULL MYTH MODAL VIEWER (Portaled to body so X button is never clipped by mobile/scroll frames) */}
+      {activeMyth &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeMyth.title}
+            data-testid="myth-viewer-modal"
+            className="fixed inset-0 z-[70] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4"
+          >
+            <div className="animate-modal-enter bg-slate-900 border border-slate-700/80 rounded-2xl sm:rounded-3xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[94dvh]">
+              {/* Two-Row Sticky Header: Row 1 always keeps Title + visible X Close button */}
+              <div className="bg-slate-950 px-3.5 py-3 sm:px-5 sm:py-3.5 border-b border-slate-800 space-y-2.5 shrink-0">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                      <span
+                        className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                          activeMyth.category === 'mito'
+                            ? 'bg-sky-500/25 text-sky-300'
+                            : 'bg-amber-500/25 text-amber-300'
+                        }`}
+                      >
+                        {activeMyth.category === 'mito' ? 'Mito' : 'Leyenda'}
+                      </span>
+                      <span className="text-[10px] font-bold text-amber-400 uppercase tracking-wider truncate">
+                        {activeMyth.culturalOrigin}
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-white truncate">
+                      {activeMyth.title}
+                    </h3>
+                  </div>
 
-              <div className="flex items-center gap-2">
-                <div className="flex items-center bg-slate-900 p-0.5 rounded-xl border border-slate-700 text-xs">
                   <button
+                    type="button"
+                    data-testid="close-myth-modal-btn"
+                    onClick={closeMythModal}
+                    className="shrink-0 h-10 px-3 rounded-xl bg-slate-800 hover:bg-red-600/85 border border-slate-600 text-white flex items-center justify-center gap-1.5 text-xs font-extrabold shadow-md transition active:scale-95"
+                    aria-label="Cerrar pestaña de video o lectura"
+                    title="Cerrar"
+                  >
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>Cerrar</span>
+                  </button>
+                </div>
+
+                {/* Row 2: Format Switcher Tabs (never crowds or pushes X off-screen) */}
+                <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs overflow-x-auto">
+                  <button
+                    type="button"
+                    data-testid="myth-tab-reader"
                     onClick={() => {
                       setActiveFormat('reader');
+                      setPreRollActive(false);
                       setIsVideoPlaying(false);
                       playChime('click');
                     }}
-                    className={`px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1 transition ${
-                      activeFormat === 'reader' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                      activeFormat === 'reader'
+                        ? 'bg-amber-500 text-slate-950 shadow-xs'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <BookOpen className="w-3 h-3" />
+                    <BookOpen className="w-3.5 h-3.5" />
                     <span>Lectura</span>
                   </button>
 
                   <button
+                    type="button"
+                    data-testid="myth-tab-video"
                     onClick={() => {
+                      const needsPreRoll =
+                        !customVideos[activeMyth.id] &&
+                        shouldTriggerPreRollAd(user.isPro, activeMyth.id, watchedPreRollIds);
                       setActiveFormat('video');
-                      setIsVideoPlaying(true);
+                      setPreRollActive(needsPreRoll);
+                      setPreRollSeconds(4);
+                      setIsVideoPlaying(!needsPreRoll);
                       playChime('click');
                     }}
-                    className={`px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1 transition ${
-                      activeFormat === 'video' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                      activeFormat === 'video'
+                        ? 'bg-amber-500 text-slate-950 shadow-xs'
+                        : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    <Film className="w-3 h-3" />
-                    <span>Video IA</span>
+                    <Film className="w-3.5 h-3.5" />
+                    <span>Video IA Caricatura</span>
                   </button>
 
                   <button
+                    type="button"
+                    data-testid="myth-tab-ai-studio"
                     onClick={() => {
                       setActiveFormat('ai-studio');
+                      setPreRollActive(false);
                       setIsVideoPlaying(false);
                       playChime('click');
                     }}
-                    className={`px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1 transition ${
-                      activeFormat === 'ai-studio' ? 'bg-sky-500 text-slate-950' : 'text-sky-300'
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                      activeFormat === 'ai-studio'
+                        ? 'bg-sky-500 text-slate-950 shadow-xs'
+                        : 'text-sky-300 hover:text-white'
                     }`}
                   >
-                    <Wand2 className="w-3 h-3" />
+                    <Wand2 className="w-3.5 h-3.5" />
                     <span>Estudio IA</span>
                   </button>
 
                   <button
+                    type="button"
+                    data-testid="myth-tab-upload"
                     onClick={() => {
                       setActiveFormat('upload');
+                      setPreRollActive(false);
                       setIsVideoPlaying(false);
                       playChime('click');
                     }}
-                    className={`px-2 py-1 rounded-lg font-semibold flex items-center gap-1 transition ${
-                      activeFormat === 'upload' ? 'bg-slate-700 text-white' : 'text-slate-400'
+                    className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                      activeFormat === 'upload'
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-white'
                     }`}
                     title="Subir archivo o enlace de video propio"
                   >
-                    <Upload className="w-3 h-3" />
-                    <span className="hidden sm:inline">Subir</span>
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Subir</span>
                   </button>
                 </div>
-
-                <button
-                  onClick={() => {
-                    setActiveMyth(null);
-                    setIsVideoPlaying(false);
-                    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                      try {
-                        window.speechSynthesis.cancel();
-                      } catch {
-                        // ignore
-                      }
-                    }
-                    playChime('click');
-                  }}
-                  className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center text-xs font-bold"
-                  aria-label="Cerrar modal"
-                >
-                  ✕
-                </button>
               </div>
-            </div>
 
-            {/* Modal Body */}
-            <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1">
+              {/* Modal Body */}
+              <div className="p-3.5 sm:p-6 overflow-y-auto space-y-4 flex-1">
               {activeFormat === 'reader' && (
                 <div className="space-y-4">
                   {activeMyth.illustratedStory[currentSceneIdx] && (
@@ -1131,165 +1300,550 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      <div className="relative aspect-video bg-black rounded-2xl overflow-hidden border-2 border-amber-400/80 shadow-2xl flex flex-col justify-between group">
-                        {activeMyth.videoExperience.aiVideoAssetUrl ? (
-                          <div className="absolute inset-0 overflow-hidden">
-                            <img
-                              src={activeMyth.videoExperience.aiVideoAssetUrl}
-                              alt={activeMyth.title}
-                              className={`w-full h-full object-cover transition-transform duration-[18000ms] ease-out ${
-                                isVideoPlaying ? 'scale-115 translate-x-2 -translate-y-1' : 'scale-100'
-                              }`}
-                            />
-                            <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/50" />
-                          </div>
-                        ) : (
-                          <div className="absolute inset-0 bg-gradient-to-b from-slate-900 via-indigo-950 to-slate-950 flex flex-col items-center justify-center">
-                            <div className="text-6xl mb-2">{activeMyth.coverImage}</div>
-                          </div>
-                        )}
+                      {preRollActive && !user.isPro ? (
+                        <PreRollVideoAdStage
+                          mythTitle={activeMyth.title}
+                          secondsRemaining={preRollSeconds}
+                          totalSeconds={4}
+                          user={user}
+                          mode="preroll"
+                          onSkipOrContinue={handleCompletePreRollAd}
+                          onClose={closeMythModal}
+                          onOpenFreemium={() => {
+                            closeMythModal();
+                            onOpenFreemium();
+                          }}
+                        />
+                      ) : (() => {
+                        const totalDuration = activeMyth.videoExperience.durationSec;
+                        const totalScenes = Math.max(1, activeMyth.illustratedStory.length);
+                        const activeSceneIdx = getActiveCartoonSceneIndex(
+                          totalScenes,
+                          videoCurrentTime,
+                          totalDuration
+                        );
+                        const activeDialogueLine = getActiveCartoonDialogueLine(
+                          activeMyth,
+                          videoCurrentTime
+                        );
+                        const currentSubtitleText = resolveDialogueLineText(
+                          activeDialogueLine,
+                          subtitleLang
+                        );
 
-                        <div className="relative z-10 p-3 flex items-center justify-between text-xs text-white">
-                          <div className="flex items-center gap-2 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10">
-                            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                            <span className="font-bold text-amber-300">
-                              {activeMyth.videoExperience.videoTitle}
-                            </span>
-                            <span className="text-[10px] text-sky-300 font-mono">
-                              • Motor Gemini Veo AI
-                            </span>
-                          </div>
+                        const togglePlayPause = () => {
+                          const nextPlaying = !isVideoPlaying;
+                          setIsVideoPlaying(nextPlaying);
+                          if (!nextPlaying && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                            try {
+                              window.speechSynthesis.cancel();
+                            } catch {
+                              // ignore
+                            }
+                          }
+                          playChime('click');
+                        };
 
-                          <div className="flex items-center gap-2">
-                            <button
-                              onClick={() => {
-                                setIsVoiceNarrationActive(!isVoiceNarrationActive);
-                                playChime('click');
-                              }}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold flex items-center gap-1 backdrop-blur-md border transition ${
-                                isVoiceNarrationActive
-                                  ? 'bg-sky-600/80 text-white border-sky-400'
-                                  : 'bg-black/60 text-slate-400 border-white/10'
-                              }`}
-                              title="Activar/Desactivar narración de voz"
-                            >
-                              {isVoiceNarrationActive ? (
-                                <Volume2 className="w-3.5 h-3.5" />
-                              ) : (
-                                <VolumeX className="w-3.5 h-3.5" />
-                              )}
-                              <span>Voz</span>
-                            </button>
+                        const renderVideoCanvas = (inFullscreen: boolean) => (
+                          <div
+                            data-testid={inFullscreen ? 'fullscreen-video-canvas' : 'inline-video-canvas'}
+                            className={`theme-keep-dark relative bg-black overflow-hidden flex flex-col justify-between ${
+                              inFullscreen
+                                ? `w-full max-w-6xl aspect-video mx-auto rounded-xl sm:rounded-2xl border border-slate-700/80 shadow-2xl ${
+                                    hideVideoOverlays ? 'max-h-[92dvh]' : 'max-h-[62dvh] sm:max-h-[70dvh]'
+                                  }`
+                                : 'aspect-video rounded-2xl border-2 border-amber-400/80 shadow-2xl'
+                            }`}
+                          >
+                            {videoVisualMode === 'painting' && activeMyth.videoExperience.aiVideoAssetUrl ? (
+                              <div className="absolute inset-0 overflow-hidden">
+                                <img
+                                  src={activeMyth.videoExperience.aiVideoAssetUrl}
+                                  alt={activeMyth.title}
+                                  referrerPolicy="no-referrer"
+                                  className={`w-full h-full object-cover transition-transform duration-[18000ms] ease-out ${
+                                    isVideoPlaying ? 'scale-115 translate-x-2 -translate-y-1' : 'scale-100'
+                                  }`}
+                                />
+                                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/25" />
+                              </div>
+                            ) : (
+                              <CartoonVideoPlayer
+                                myth={activeMyth}
+                                currentTimeSec={videoCurrentTime}
+                                isPlaying={isVideoPlaying}
+                                aiStyle={selectedAiStyle}
+                                aiCamera={selectedAiCamera}
+                                subtitleText={currentSubtitleText}
+                                subtitleLang={subtitleLang}
+                                showComicOverlay={!hideVideoOverlays && showComicBubbles}
+                                hasTopControls={!hideVideoOverlays}
+                                activeSpeakerRole={activeDialogueLine.speakerRole}
+                                activeSpeakerName={activeDialogueLine.speakerName}
+                              />
+                            )}
 
-                            {/* Subtitle Language Switcher */}
-                            <div className="flex items-center bg-black/70 backdrop-blur-md rounded-full p-0.5 border border-white/10 text-[10px] font-bold">
-                              {(['es', 'kichwa', 'shuar', 'en'] as const).map(lang => (
+                            {/* Top-right Minimal Action Cluster (ONLY Hide/Show + Fullscreen, never clutters characters) */}
+                            <div className="relative z-20 p-2 sm:p-2.5 flex items-center justify-end gap-1.5 pointer-events-auto">
+                              {hideVideoOverlays ? (
                                 <button
-                                  key={lang}
+                                  type="button"
+                                  data-testid="show-video-overlays-btn"
                                   onClick={() => {
-                                    setSubtitleLang(lang);
+                                    setHideVideoOverlays(false);
                                     playChime('click');
                                   }}
-                                  className={`px-2 py-0.5 rounded-full transition uppercase ${
-                                    subtitleLang === lang
-                                      ? 'bg-amber-400 text-stone-950 shadow-xs'
-                                      : 'text-stone-300 hover:text-white'
+                                  aria-label="Mostrar controles del video"
+                                  className="px-2.5 py-1 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/25 text-white text-[10px] sm:text-xs font-bold flex items-center gap-1 backdrop-blur-xs transition"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-amber-300" />
+                                  <span>Mostrar</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid="toggle-video-overlays-btn"
+                                    onClick={() => {
+                                      setHideVideoOverlays(true);
+                                      playChime('click');
+                                    }}
+                                    aria-label="Ocultar controles y etiquetas del video"
+                                    title="Ocultar controles para ver limpio"
+                                    className="px-2.5 py-1 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-slate-100 text-[10px] sm:text-xs font-bold flex items-center gap-1 backdrop-blur-xs transition"
+                                  >
+                                    <EyeOff className="w-3.5 h-3.5 text-sky-300" />
+                                    <span>Ocultar</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="toggle-video-fullscreen-btn"
+                                    onClick={toggleVideoFullscreen}
+                                    aria-label={inFullscreen ? 'Salir de pantalla completa' : 'Ver en pantalla completa'}
+                                    title={inFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+                                    className="px-2.5 py-1 rounded-full bg-amber-500/95 hover:bg-amber-400 border border-amber-300 text-slate-950 text-[10px] sm:text-xs font-black flex items-center gap-1 shadow-md transition"
+                                  >
+                                    {inFullscreen ? (
+                                      <Minimize2 className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <Maximize2 className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{inFullscreen ? 'Salir' : 'Pantalla completa'}</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+
+                            {/* Bottom Ultra-Slim Scrubber (hidden cleanly in Cinema Mode) */}
+                            {!hideVideoOverlays && (
+                              <div className="relative z-20 mt-auto px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-gradient-to-t from-black/85 via-black/40 to-transparent flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  aria-label={isVideoPlaying ? 'Pausar video' : 'Reproducir video'}
+                                  onClick={togglePlayPause}
+                                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shrink-0 transition shadow-md"
+                                >
+                                  {isVideoPlaying ? (
+                                    <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-slate-950" />
+                                  ) : (
+                                    <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-slate-950 ml-0.5" />
+                                  )}
+                                </button>
+
+                                <span className="text-[10px] font-mono text-slate-200 w-8 text-right shrink-0">
+                                  {formatTime(videoCurrentTime)}
+                                </span>
+
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={totalDuration}
+                                  value={videoCurrentTime}
+                                  onChange={e => setVideoCurrentTime(Number(e.target.value))}
+                                  aria-label="Línea de tiempo del video"
+                                  className="w-full accent-amber-400 h-1.5 bg-slate-700 rounded-lg cursor-pointer"
+                                />
+
+                                <span className="text-[10px] font-mono text-slate-400 w-8 shrink-0">
+                                  {formatTime(totalDuration)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        );
+
+                        const renderSubtitleStrip = (inFullscreen: boolean) =>
+                          !hideVideoOverlays && showSubtitles ? (
+                            <div
+                              data-testid={inFullscreen ? 'fullscreen-subtitle-strip' : 'inline-subtitle-strip'}
+                              data-speaker-role={activeDialogueLine.speakerRole}
+                              className={`theme-keep-dark bg-slate-950/90 border border-amber-400/25 rounded-xl px-3 py-2 text-center shadow-sm ${
+                                inFullscreen ? 'w-full max-w-4xl mx-auto shrink-0' : ''
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-center gap-2">
+                                <span
+                                  data-testid="active-speaker-badge"
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 border ${
+                                    activeDialogueLine.speakerRole === 'companion'
+                                      ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+                                      : activeDialogueLine.speakerRole === 'narrator'
+                                      ? 'bg-slate-800 text-slate-300 border-slate-600'
+                                      : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
                                   }`}
                                 >
-                                  {lang}
+                                  {activeDialogueLine.speakerName}
+                                </span>
+                                <p className="text-amber-100 text-xs sm:text-sm font-semibold leading-snug">
+                                  {currentSubtitleText}
+                                </p>
+                              </div>
+                            </div>
+                          ) : null;
+
+                        const renderVideoOptionsDeck = (inFullscreen: boolean) => (
+                          <div
+                            data-testid={inFullscreen ? 'fullscreen-video-options-deck' : 'video-options-deck'}
+                            className={`theme-keep-dark bg-slate-950/90 border border-slate-800 rounded-2xl p-3 space-y-2.5 text-xs ${
+                              inFullscreen ? 'w-full max-w-6xl mx-auto' : ''
+                            }`}
+                          >
+                            {/* Row 1: Transport, Skip -10/+10, Loop, Speed, Fullscreen & Hide */}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid="video-seek-back-btn"
+                                  onClick={() => {
+                                    lastSpokenSubRef.current = null;
+                                    setVideoCurrentTime(prev =>
+                                      seekVideoTimeByDelta(prev, -10, totalDuration)
+                                    );
+                                    playChime('click');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] flex items-center gap-1 border border-slate-700 transition"
+                                  title="Retroceder 10 segundos"
+                                >
+                                  <Rewind className="w-3.5 h-3.5 text-sky-300" />
+                                  <span>-10s</span>
                                 </button>
-                              ))}
+
+                                <button
+                                  type="button"
+                                  data-testid="video-seek-fwd-btn"
+                                  onClick={() => {
+                                    lastSpokenSubRef.current = null;
+                                    setVideoCurrentTime(prev =>
+                                      seekVideoTimeByDelta(prev, 10, totalDuration)
+                                    );
+                                    playChime('click');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] flex items-center gap-1 border border-slate-700 transition"
+                                  title="Adelantar 10 segundos"
+                                >
+                                  <span>+10s</span>
+                                  <FastForward className="w-3.5 h-3.5 text-sky-300" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    lastSpokenSubRef.current = null;
+                                    setVideoCurrentTime(0);
+                                    setIsVideoPlaying(true);
+                                    playChime('click');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] flex items-center gap-1 border border-slate-700 transition"
+                                  title="Reiniciar video"
+                                  aria-label="Reiniciar video"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span className="hidden sm:inline">Reiniciar</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid="video-loop-btn"
+                                  onClick={() => {
+                                    setIsLoopEnabled(prev => !prev);
+                                    playChime('click');
+                                  }}
+                                  className={`px-2.5 py-1.5 rounded-xl font-bold text-[11px] flex items-center gap-1 border transition ${
+                                    isLoopEnabled
+                                      ? 'bg-amber-500/20 text-amber-300 border-amber-400/60'
+                                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                  }`}
+                                  title="Repetir automáticamente"
+                                >
+                                  <Repeat className="w-3.5 h-3.5" />
+                                  <span>Repetir</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid="video-speed-btn"
+                                  onClick={() => {
+                                    setPlaybackSpeed(prev => cyclePlaybackSpeed(prev));
+                                    playChime('click');
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 font-mono text-[11px] font-bold text-amber-300 transition"
+                                  title="Cambiar velocidad de reproducción"
+                                >
+                                  {playbackSpeed}x
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid="deck-hide-overlays-btn"
+                                  onClick={() => {
+                                    setHideVideoOverlays(prev => !prev);
+                                    playChime('click');
+                                  }}
+                                  className={`px-2.5 py-1.5 rounded-xl font-bold text-[11px] flex items-center gap-1 border transition ${
+                                    hideVideoOverlays
+                                      ? 'bg-sky-500 text-slate-950 border-sky-300'
+                                      : 'bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700'
+                                  }`}
+                                >
+                                  {hideVideoOverlays ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 text-sky-300" />}
+                                  <span>{hideVideoOverlays ? 'Mostrar controles' : 'Ocultar en video'}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  data-testid="deck-fullscreen-btn"
+                                  onClick={toggleVideoFullscreen}
+                                  className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] flex items-center gap-1 border border-amber-300 shadow-xs transition"
+                                >
+                                  {inFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                                  <span>{inFullscreen ? 'Salir pantalla' : 'Pantalla completa'}</span>
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        </div>
 
-                        {/* 3. Subtitles Overlay (Synchronized with timeline) */}
-                        <div className="relative z-10 px-4 py-2 mx-auto max-w-xl text-center">
-                          <div className="bg-black/80 backdrop-blur-md border border-amber-400/50 px-4 py-2 rounded-2xl shadow-xl space-y-0.5 animate-in fade-in duration-300">
-                            <p className="text-xs sm:text-sm font-bold text-amber-300 leading-snug">
-                              {subtitleLang === 'es' && (currentSubtitle?.es || '...')}
-                              {subtitleLang === 'kichwa' &&
-                                (currentSubtitle?.kichwa || currentSubtitle?.es || '...')}
-                              {subtitleLang === 'shuar' &&
-                                (currentSubtitle?.shuar || currentSubtitle?.es || '...')}
-                              {subtitleLang === 'en' && (currentSubtitle?.en || '...')}
-                            </p>
-                            <span className="text-[9px] text-sky-300 font-mono tracking-wider uppercase block">
-                              Subtítulo: {subtitleLang.toUpperCase()} • Tiempo: {formatTime(videoCurrentTime)}
-                            </span>
-                          </div>
-                        </div>
+                            {/* Row 2: Voice, Subtitles toggle + language, Comic Dialogue, Style & Scenes */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid="video-voice-toggle-btn"
+                                  onClick={() => {
+                                    const nextVoice = !isVoiceNarrationActive;
+                                    setIsVoiceNarrationActive(nextVoice);
+                                    if (!nextVoice && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                                      try {
+                                        window.speechSynthesis.cancel();
+                                      } catch {
+                                        // ignore
+                                      }
+                                    }
+                                    playChime('click');
+                                  }}
+                                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 border transition ${
+                                    isVoiceNarrationActive
+                                      ? 'bg-sky-600/90 text-white border-sky-400'
+                                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                                  }`}
+                                >
+                                  {isVoiceNarrationActive ? (
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <VolumeX className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Voz</span>
+                                </button>
 
-                        {/* 4. Bottom Scrubber and Player Controls */}
-                        <div className="relative z-10 p-3 bg-gradient-to-t from-black via-black/80 to-transparent space-y-2">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-mono text-slate-300 w-8 text-right">
-                              {formatTime(videoCurrentTime)}
-                            </span>
-                            <input
-                              type="range"
-                              min={0}
-                              max={activeMyth.videoExperience.durationSec}
-                              value={videoCurrentTime}
-                              onChange={e => setVideoCurrentTime(Number(e.target.value))}
-                              className="w-full accent-amber-400 h-1.5 bg-slate-700 rounded-lg cursor-pointer"
-                            />
-                            <span className="text-[10px] font-mono text-slate-400 w-8">
-                              {formatTime(activeMyth.videoExperience.durationSec)}
-                            </span>
-                          </div>
+                                <button
+                                  type="button"
+                                  data-testid="video-subtitles-toggle-btn"
+                                  onClick={() => {
+                                    setShowSubtitles(prev => !prev);
+                                    playChime('click');
+                                  }}
+                                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 border transition ${
+                                    showSubtitles
+                                      ? 'bg-amber-500/20 text-amber-300 border-amber-400/50'
+                                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                                  }`}
+                                >
+                                  <Subtitles className="w-3.5 h-3.5" />
+                                  <span>Subtítulos</span>
+                                </button>
 
-                          <div className="flex items-center justify-between text-xs text-white">
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={() => {
-                                  setIsVideoPlaying(!isVideoPlaying);
-                                  playChime('click');
-                                }}
-                                className="w-8 h-8 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center transition shadow-md"
-                              >
-                                {isVideoPlaying ? (
-                                  <Pause className="w-4 h-4 fill-slate-950" />
-                                ) : (
-                                  <Play className="w-4 h-4 fill-slate-950 ml-0.5" />
+                                {showSubtitles && (
+                                  <div className="flex items-center bg-slate-900 rounded-xl p-0.5 border border-slate-700 text-[10px] font-bold">
+                                    {(['es', 'kichwa', 'shuar', 'en'] as const).map(lang => (
+                                      <button
+                                        key={lang}
+                                        type="button"
+                                        onClick={() => {
+                                          setSubtitleLang(lang);
+                                          playChime('click');
+                                        }}
+                                        className={`px-2 py-0.5 rounded-lg transition uppercase ${
+                                          subtitleLang === lang
+                                            ? 'bg-amber-400 text-slate-950'
+                                            : 'text-slate-300 hover:text-white'
+                                        }`}
+                                      >
+                                        {lang}
+                                      </button>
+                                    ))}
+                                  </div>
                                 )}
-                              </button>
 
-                              <button
-                                onClick={() => {
-                                  setVideoCurrentTime(0);
-                                  setIsVideoPlaying(true);
-                                  playChime('click');
-                                }}
-                                className="w-7 h-7 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center"
-                                title="Reiniciar Video"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              </button>
+                                <button
+                                  type="button"
+                                  data-testid="video-comic-bubble-btn"
+                                  onClick={() => {
+                                    setShowComicBubbles(prev => !prev);
+                                    playChime('click');
+                                  }}
+                                  className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 border transition ${
+                                    showComicBubbles
+                                      ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/60'
+                                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                  }`}
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  <span>Bocadillo</span>
+                                </button>
 
-                              <button
-                                onClick={() => {
-                                  setPlaybackSpeed(prev => (prev === 1 ? 1.25 : prev === 1.25 ? 0.75 : 1));
-                                  playChime('click');
-                                }}
-                                className="px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700 font-mono text-[10px] font-bold text-amber-300"
-                              >
-                                {playbackSpeed}x
-                              </button>
-                            </div>
+                                {activeMyth.videoExperience.aiVideoAssetUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setVideoVisualMode(prev => (prev === 'cartoon' ? 'painting' : 'cartoon'));
+                                      playChime('click');
+                                    }}
+                                    className="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/40 transition"
+                                  >
+                                    {videoVisualMode === 'cartoon' ? '🖼️ Pintura IA' : '🎨 Caricatura'}
+                                  </button>
+                                )}
 
-                            <div className="flex items-center gap-2">
-                              <button
-                                onClick={() => setActiveFormat('ai-studio')}
-                                className="flex items-center gap-1 text-[11px] font-bold bg-sky-900/60 hover:bg-sky-800 border border-sky-600/50 px-2.5 py-1 rounded-xl text-sky-200 transition"
-                              >
-                                <Wand2 className="w-3.5 h-3.5 text-sky-300" />
-                                <span>Ajustar Prompt IA</span>
-                              </button>
+                                {!inFullscreen && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveFormat('ai-studio')}
+                                    className="flex items-center gap-1 text-[11px] font-bold bg-sky-900/60 hover:bg-sky-800 border border-sky-600/50 px-2.5 py-1 rounded-xl text-sky-200 transition"
+                                  >
+                                    <Wand2 className="w-3.5 h-3.5 text-sky-300" />
+                                    <span>Estudio IA</span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Scene Quick-Jump Pills */}
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span className="text-[10px] font-bold text-slate-400 mr-1">
+                                  Escena {activeSceneIdx + 1}/{totalScenes}:
+                                </span>
+                                {activeMyth.illustratedStory.map((chapter, sIdx) => (
+                                  <button
+                                    key={chapter.scene}
+                                    type="button"
+                                    data-testid={`video-scene-btn-${sIdx + 1}`}
+                                    onClick={() => {
+                                      lastSpokenSubRef.current = null;
+                                      setVideoCurrentTime(
+                                        getSceneStartTimestamp(totalDuration, totalScenes, sIdx)
+                                      );
+                                      playChime('click');
+                                    }}
+                                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition ${
+                                      activeSceneIdx === sIdx
+                                        ? 'bg-amber-400 text-slate-950 border-amber-300'
+                                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                                    }`}
+                                    title={chapter.title}
+                                  >
+                                    E{sIdx + 1}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      </div>
+                        );
+
+                        return (
+                          <>
+                            {!isVideoFullscreen ? (
+                              <>
+                                {renderVideoCanvas(false)}
+                                {renderSubtitleStrip(false)}
+                                {renderVideoOptionsDeck(false)}
+                              </>
+                            ) : (
+                              <div className="aspect-video rounded-2xl border border-slate-800 bg-slate-950/80 flex flex-col items-center justify-center gap-2 p-6 text-center">
+                                <Maximize2 className="w-7 h-7 text-amber-400" />
+                                <p className="text-xs font-bold text-slate-300">
+                                  Reproduciendo en pantalla completa
+                                </p>
+                              </div>
+                            )}
+
+                            {/* Full-Screen Video Portal (works cleanly on mobile, tablet, desktop & iframes) */}
+                            {isVideoFullscreen &&
+                              typeof document !== 'undefined' &&
+                              createPortal(
+                                <div
+                                  ref={fullscreenShellRef}
+                                  role="dialog"
+                                  aria-modal="true"
+                                  aria-label={`Pantalla completa: ${activeMyth.title}`}
+                                  data-testid="video-fullscreen-portal"
+                                  className="theme-keep-dark fixed inset-0 z-[95] bg-black flex flex-col justify-between p-2 sm:p-4 gap-2 overflow-y-auto"
+                                >
+                                  {!hideVideoOverlays && (
+                                    <div className="flex items-center justify-between gap-3 max-w-6xl w-full mx-auto px-1 shrink-0">
+                                      <div className="min-w-0">
+                                        <span className="text-[10px] font-black uppercase tracking-wider text-amber-400 block">
+                                          Modo Cine • {activeMyth.culturalOrigin}
+                                        </span>
+                                        <h4 className="text-sm sm:text-base font-extrabold text-white truncate">
+                                          {activeMyth.title}
+                                        </h4>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        data-testid="exit-video-fullscreen-btn"
+                                        onClick={exitVideoFullscreen}
+                                        className="shrink-0 h-9 px-3 rounded-xl bg-slate-800 hover:bg-red-600/85 border border-slate-600 text-white text-xs font-extrabold flex items-center gap-1.5 transition"
+                                      >
+                                        <Minimize2 className="w-4 h-4" />
+                                        <span>Salir pantalla completa</span>
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2">
+                                    {renderVideoCanvas(true)}
+                                    {renderSubtitleStrip(true)}
+                                  </div>
+
+                                  {!hideVideoOverlays && (
+                                    <div className="shrink-0">{renderVideoOptionsDeck(true)}</div>
+                                  )}
+                                </div>,
+                                document.body
+                              )}
+                          </>
+                        );
+                      })()}
+
+                      {/* Inline Monetized AdMob Placement inside Video / Reader Modal */}
+                      <GoogleAdMobBanner
+                        user={user}
+                        slotName="Reproductor Video Caricatura IA"
+                        format="horizontal"
+                        onOpenFreemium={() => {
+                          closeMythModal();
+                          onOpenFreemium();
+                        }}
+                      />
 
                       {/* Interactive Trivia Question */}
                       {activeMyth.videoExperience.triviaQuestion && (
@@ -1376,8 +1930,8 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
                     </label>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                       {[
-                        { id: 'cinematic', label: '🎬 Cine 4K' },
-                        { id: 'watercolor', label: '🎨 Acuarela Andina' },
+                        { id: 'cartoon', label: '🎨 Caricatura Animada' },
+                        { id: 'watercolor', label: '🖌️ Acuarela Andina' },
                         { id: 'baroque', label: '🏛️ Barroco Quiteño' },
                         { id: 'amazon', label: '🌿 Mítico Shuar' },
                       ].map(st => (
@@ -1531,175 +2085,172 @@ export const CulturalLegends: React.FC<CulturalLegendsProps> = ({
                   </div>
                 </div>
               )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* REWARDED GOOGLE ADSENSE MODAL (WATCH AD TO UNLOCK LOCKED VIDEO/STORY) */}
-      {adGate && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Desbloquear video con anuncio Google AdSense"
-          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto"
-        >
-          <div className="bg-slate-900 border border-sky-500/50 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl my-auto">
-            <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-sky-950 px-5 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="min-w-0 pr-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300 block">
-                  Opción Gratuita con Anuncio • Google AdSense
-                </span>
-                <h3 className="text-sm sm:text-base font-extrabold text-white truncate">
-                  {adGate.myth.title}
-                </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setAdGate(null);
-                  setAdWatchState('choice');
-                  playChime('click');
-                }}
-                aria-label="Cerrar diálogo de anuncio"
-                className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center text-xs font-bold shrink-0"
-              >
-                ✕
-              </button>
             </div>
+          </div>,
+          document.body
+        )}
 
-            <div className="p-5 space-y-4">
-              {adWatchState === 'choice' && (
-                <>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    Este relato y su video cinematográfico IA forman parte del catálogo extendido.
-                    Elige cómo quieres desbloquearlo y guardarlo en tu cuenta en la nube:
-                  </p>
+      {/* REWARDED GOOGLE ADMOB MODAL (Portaled to body with guaranteed visible X close button) */}
+      {adGate &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Desbloquear video con anuncio Google AdMob"
+            data-testid="adgate-modal"
+            className="fixed inset-0 z-[75] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-3 overflow-y-auto"
+          >
+            <div className="animate-modal-enter bg-slate-900 border border-sky-500/50 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl my-auto">
+              <div className="bg-gradient-to-r from-indigo-950 via-slate-900 to-sky-950 px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300 block">
+                    Opción Gratuita con Anuncio • Google AdMob
+                  </span>
+                  <h3 className="text-sm sm:text-base font-extrabold text-white truncate">
+                    {adGate.myth.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  data-testid="close-adgate-btn"
+                  onClick={() => {
+                    setAdGate(null);
+                    setAdWatchState('choice');
+                    playChime('click');
+                  }}
+                  aria-label="Cerrar diálogo de anuncio"
+                  className="shrink-0 h-9 px-2.5 rounded-xl bg-slate-800 hover:bg-red-600/85 border border-slate-600 text-white flex items-center justify-center gap-1 text-xs font-extrabold transition"
+                >
+                  <X className="w-4 h-4 shrink-0" />
+                  <span>Cerrar</span>
+                </button>
+              </div>
 
-                  {/* Option 1: Watch Sponsored Ad */}
-                  <div className="p-4 rounded-2xl bg-sky-500/10 border border-sky-400/50 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
+              <div className="p-5 space-y-4">
+                {adWatchState === 'choice' && (
+                  <>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Este relato y su caricatura animada IA forman parte del catálogo extendido.
+                      Elige cómo quieres desbloquearlo y guardarlo en tu cuenta en la nube:
+                    </p>
+
+                    {/* Option 1: Watch Sponsored Ad */}
+                    <div className="p-4 rounded-2xl bg-sky-500/10 border border-sky-400/50 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <span className="text-[10px] font-black uppercase tracking-wider bg-sky-500 text-slate-950 px-2 py-0.5 rounded-full">
+                            Gratis con Anuncio
+                          </span>
+                          <h4 className="text-sm font-bold text-white mt-1.5">
+                            Ver Anuncio Patrocinado Google AdMob (5 seg)
+                          </h4>
+                          <p className="text-xs text-slate-300 mt-0.5">
+                            Desbloquea el Video Caricatura IA completo, capítulos ilustrados y glosario para esta
+                            cuenta (+15 XP).
+                          </p>
+                        </div>
+                        <Tv className="w-6 h-6 text-sky-400 shrink-0" />
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="start-rewarded-ad-btn"
+                        onClick={() => {
+                          setAdSecondsRemaining(5);
+                          setAdWatchState('watching');
+                          playChime('click');
+                        }}
+                        className="w-full py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg transition"
+                      >
+                        <Play className="w-4 h-4 fill-white" />
+                        <span>Ver Anuncio y Desbloquear Video Gratis</span>
+                      </button>
+                    </div>
+
+                    {/* Option 2: Pro $1.25 */}
+                    <div className="p-3.5 rounded-2xl bg-slate-800/70 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <span className="text-[10px] font-black uppercase tracking-wider bg-sky-500 text-slate-950 px-2 py-0.5 rounded-full">
-                          Gratis con Anuncio
-                        </span>
-                        <h4 className="text-sm font-bold text-white mt-1.5">
-                          Ver Anuncio Patrocinado Google AdSense (5 seg)
-                        </h4>
-                        <p className="text-xs text-slate-300 mt-0.5">
-                          Desbloquea el Video IA completo, capítulos ilustrados y glosario para esta
-                          cuenta (+15 XP).
+                        <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                          <Crown className="w-4 h-4 fill-amber-400 text-amber-400" />
+                          <span>Pase Vitalicio Sin Anuncios ($1.25 USD)</span>
+                        </div>
+                        <p className="text-[11px] text-slate-300 mt-0.5">
+                          Elimina todos los anuncios AdMob y abre los 18 relatos de por vida.
                         </p>
                       </div>
-                      <Tv className="w-6 h-6 text-sky-400 shrink-0" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdGate(null);
+                          onOpenFreemium();
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shrink-0 transition"
+                      >
+                        Ir a Pro $1.25
+                      </button>
                     </div>
+                  </>
+                )}
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdSecondsRemaining(5);
-                        setAdWatchState('watching');
-                        playChime('click');
-                      }}
-                      className="w-full py-2.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-black text-xs flex items-center justify-center gap-2 shadow-lg transition"
-                    >
-                      <Play className="w-4 h-4 fill-white" />
-                      <span>Ver Anuncio y Desbloquear Video Gratis</span>
-                    </button>
-                  </div>
-
-                  {/* Option 2: Pro $1.25 */}
-                  <div className="p-3.5 rounded-2xl bg-slate-800/70 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                        <Crown className="w-4 h-4 fill-amber-400 text-amber-400" />
-                        <span>Pase Vitalicio Sin Anuncios ($1.25 USD)</span>
-                      </div>
-                      <p className="text-[11px] text-slate-300 mt-0.5">
-                        Elimina todos los anuncios AdSense y abre los 18 relatos de por vida.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdGate(null);
-                        onOpenFreemium();
-                      }}
-                      className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shrink-0 transition"
-                    >
-                      Ir a Pro $1.25
-                    </button>
-                  </div>
-                </>
-              )}
-
-              {adWatchState === 'watching' && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-bold">
-                      Anuncio Recompensado • {adSecondsRemaining}s
-                    </span>
-                    <span className="text-slate-400 font-mono text-[11px]">
-                      Monetización Google AdSense
-                    </span>
-                  </div>
-
-                  <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-sky-400 to-amber-400 transition-all duration-1000"
-                      style={{ width: `${((5 - adSecondsRemaining) / 5) * 100}%` }}
-                    />
-                  </div>
-
-                  <GoogleAdSenseBanner
+                {adWatchState === 'watching' && (
+                  <PreRollVideoAdStage
+                    mythTitle={adGate.myth.title}
+                    secondsRemaining={adSecondsRemaining}
+                    totalSeconds={5}
                     user={user}
-                    slotName="Video Recompensado"
-                    format="infeed"
+                    mode="rewarded"
+                    onClose={() => {
+                      setAdGate(null);
+                      setAdWatchState('choice');
+                      playChime('click');
+                    }}
                     onOpenFreemium={() => {
                       setAdGate(null);
+                      setAdWatchState('choice');
                       onOpenFreemium();
                     }}
                   />
+                )}
 
-                  <p className="text-[11px] text-slate-300 text-center">
-                    Tu video se desbloqueará automáticamente al finalizar el anuncio...
-                  </p>
-                </div>
-              )}
+                {adWatchState === 'ready' && (
+                  <div className="text-center space-y-4 py-2">
+                    <div className="w-14 h-14 rounded-full bg-sky-500/20 border-2 border-sky-400 text-sky-300 flex items-center justify-center mx-auto">
+                      <CheckCircle2 className="w-8 h-8" />
+                    </div>
+                    <div className="space-y-1">
+                      <h4 className="text-base font-extrabold text-white">
+                        ¡Video Desbloqueado con Éxito! (+15 XP)
+                      </h4>
+                      <p className="text-xs text-slate-300">
+                        Se guardó en tu cuenta en la nube para volver a verlo cuando quieras.
+                      </p>
+                    </div>
 
-              {adWatchState === 'ready' && (
-                <div className="text-center space-y-4 py-2">
-                  <div className="w-14 h-14 rounded-full bg-sky-500/20 border-2 border-sky-400 text-sky-300 flex items-center justify-center mx-auto">
-                    <CheckCircle2 className="w-8 h-8" />
+                    <button
+                      type="button"
+                      data-testid="open-unlocked-myth-btn"
+                      onClick={() => {
+                        const chosen = adGate;
+                        setAdGate(null);
+                        setAdWatchState('choice');
+                        openMythContentDirectly(chosen.myth, chosen.targetFormat);
+                      }}
+                      className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition"
+                    >
+                      <Film className="w-4 h-4" />
+                      <span>
+                        Abrir {adGate.targetFormat === 'reader' ? 'Lectura Ilustrada' : 'Video Caricatura IA'} Ahora
+                      </span>
+                    </button>
                   </div>
-                  <div className="space-y-1">
-                    <h4 className="text-base font-extrabold text-white">
-                      ¡Video Desbloqueado con Éxito! (+15 XP)
-                    </h4>
-                    <p className="text-xs text-slate-300">
-                      Se guardó en tu cuenta en la nube para volver a verlo cuando quieras.
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const chosen = adGate;
-                      setAdGate(null);
-                      setAdWatchState('choice');
-                      openMythContentDirectly(chosen.myth, chosen.targetFormat);
-                    }}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg transition"
-                  >
-                    <Film className="w-4 h-4" />
-                    <span>Abrir {adGate.targetFormat === 'reader' ? 'Lectura Ilustrada' : 'Video IA'} Ahora</span>
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

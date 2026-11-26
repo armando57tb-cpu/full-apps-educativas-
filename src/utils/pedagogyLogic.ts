@@ -432,3 +432,41 @@ export function hasConsistentSkillOrder(lesson: { exercises: { skill: string }[]
     lesson.exercises[2].skill === 'speaking'
   );
 }
+
+/**
+ * Returns the first carousel slide index belonging to a given level stage,
+ * falling back cleanly to 0 if the array is empty or the level is missing.
+ */
+export function getLevelCarouselTargetIndex(
+  orderedLessons: { moduleLevel: 'principiante' | 'intermedio' | 'avanzado' }[],
+  level: 'principiante' | 'intermedio' | 'avanzado'
+): number {
+  if (orderedLessons.length === 0) return 0;
+  const idx = orderedLessons.findIndex(item => item.moduleLevel === level);
+  return idx >= 0 ? idx : 0;
+}
+
+/**
+ * Returns the first carousel slide index for a language category ('ancestral' or 'global').
+ */
+export function getLanguageCategoryTargetIndex(
+  languages: { category: 'ancestral' | 'global' }[],
+  category: 'ancestral' | 'global'
+): number {
+  if (languages.length === 0) return 0;
+  const idx = languages.findIndex(lang => lang.category === category);
+  return idx >= 0 ? idx : 0;
+}
+
+/**
+ * Returns the carousel slide index for a given language code, defaulting to 0.
+ */
+export function getLanguageSlideIndexByCode(
+  languages: { code: LanguageCode }[],
+  code: LanguageCode
+): number {
+  if (languages.length === 0) return 0;
+  const idx = languages.findIndex(lang => lang.code === code);
+  return idx >= 0 ? idx : 0;
+}
+
